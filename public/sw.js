@@ -1,5 +1,5 @@
 // MALHAR REALTY CRM — service worker (app-shell cache + network-first API)
-const VERSION = 'malhar-crm-v2'
+const VERSION = 'malhar-crm-v3'
 const SHELL_CACHE = `${VERSION}-shell`
 const SHELL_ASSETS = [
   '/',
