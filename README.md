@@ -62,4 +62,13 @@ pnpm install
 pnpm dev                       # http://localhost:3000
 ```
 
+### Demo data
+
+```bash
+DEMO_PASSWORD=<choose> node --env-file=.env.local scripts/demo-data.mjs seed   # sample staff, 140 leads, follow-ups, sales…
+node --env-file=.env.local scripts/demo-data.mjs clear                       # removes only records tagged demo: true
+```
+
+Without `DEMO_PASSWORD` a random password is generated and printed once.
+
 Deployment: see [DEPLOY.md](DEPLOY.md).
