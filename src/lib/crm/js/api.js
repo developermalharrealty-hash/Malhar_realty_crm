@@ -140,7 +140,7 @@ export function defaultFilters() {
     search: '',
     status: [],
     source_id: null,
-    sub_source_id: null,
+    channel: null,
     presales_owner_id: null,
     project_id: null,
     lead_code: null,
@@ -152,7 +152,7 @@ export function defaultFilters() {
 export function activeFilterCount(f) {
   let n = 0
   if (f.source_id) n++
-  if (f.sub_source_id) n++
+  if (f.channel) n++
   if (f.presales_owner_id) n++
   if (f.project_id) n++
   if (f.lead_code) n++

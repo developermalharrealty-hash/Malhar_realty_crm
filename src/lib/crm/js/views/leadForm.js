@@ -2,7 +2,7 @@
 // MALHAR REALTY CRM — Create / edit lead form (bottom sheet)
 // ===========================================================================
 import { state, api, can, loadMeta } from '../api.js'
-import { icon, esc, toast, openSheet, closeSheet, formErrorHtml } from '../ui.js'
+import { icon, esc, toast, openSheet, closeSheet, formErrorHtml, sourceLogo } from '../ui.js'
 import { ctx } from '../context.js'
 
 function selectHtml(name, list, selected, placeholder) {
@@ -35,7 +35,10 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
   const admin = state.user.role === 'admin'
   const presalesList = meta.employees.filter((e) => e.role === 'presales' || e.role === 'admin')
   const salesList = meta.employees.filter((e) => e.role === 'sales' || e.role === 'admin')
-  const statuses = ['New', 'Warm', 'Cold', 'Win', 'Lost']
+  const statuses = ['New', 'Hot', 'Warm', 'Cold', 'Ringing']
+  // Manual sources first ("where did this lead come from?"), integrations after.
+  const sources = [...meta.sources].sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'manual' ? -1 : 1))
+  let pickedSource = lead ? lead.source_id : null
 
   const bodyHtml = `<div id="lf-err"></div>
     <div class="field">
@@ -65,21 +68,17 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
         ${statuses
           .map(
             (s) =>
-              `<option value="${s}" ${s === 'New' ? 'selected' : ''} ${(s === 'Win' || s === 'Lost') && !can('sales.record') ? 'disabled' : ''}>${s}</option>`
+              `<option value="${s}" ${s === 'New' ? 'selected' : ''}>${s}</option>`
           )
           .join('')}
       </select>
     </div>`
       : ''}
-    <div class="field-row">
-      <div class="field">
-        <label for="lf-source">Source</label>
-        ${selectHtml('source_id', meta.sources, lead ? lead.source_id : null, 'Select source')}
-      </div>
-      <div class="field">
-        <label for="lf-subs">Sub source</label>
-        <select class="select" id="lf-sub_source_id" name="sub_source_id"><option value="">Select sub source</option></select>
-      </div>
+    <div class="field">
+      <label>Where did this lead come from? *</label>
+      <div class="source-tiles" id="lf-sources">${sources
+        .map((s) => `<button type="button" class="source-tile ${String(pickedSource) === String(s.id) ? 'active' : ''}" data-sid="${s.id}">${sourceLogo(s.icon, 30)}<span>${esc(s.name)}</span></button>`)
+        .join('')}</div>
     </div>
     <div class="field">
       <label for="lf-project">Project interest</label>
@@ -120,25 +119,14 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
     onMount(wrap) {
       const errBox = wrap.querySelector('#lf-err')
       const saveBtn = wrap.querySelector('#lf-save')
-      const sourceSel = wrap.querySelector('#lf-source_id')
-      const subSel = wrap.querySelector('#lf-sub_source_id')
-
-      function refreshSubs(selectedSub) {
-        const sid = Number(sourceSel.value) || null
-        const subs = sid ? meta.sub_sources.filter((s) => s.source_id === sid) : []
-        subSel.innerHTML =
-          `<option value="">${subs.length ? 'Select sub source' : 'No sub-sources'}</option>` +
-          subs
-            .map(
-              (s) =>
-                `<option value="${s.id}" ${String(selectedSub ?? '') === String(s.id) ? 'selected' : ''}>${esc(s.name)}</option>`
-            )
-            .join('')
-        subSel.disabled = subs.length === 0
-      }
-
-      refreshSubs(lead ? lead.sub_source_id : null)
-      sourceSel.addEventListener('change', () => refreshSubs(null))
+      const tiles = wrap.querySelector('#lf-sources')
+      tiles.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-sid]')
+        if (!b) return
+        pickedSource = Number(b.dataset.sid)
+        tiles.querySelectorAll('.source-tile').forEach((x) => x.classList.toggle('active', x === b))
+        tiles.classList.remove('invalid')
+      })
 
       // Auto-fill mobile if the user pastes +91 ...
       const mobileInput = wrap.querySelector('#lf-mobile')
@@ -171,12 +159,17 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
           return
         }
 
+        if (!pickedSource) {
+          errBox.innerHTML = formErrorHtml('Choose where this lead came from.')
+          tiles.classList.add('invalid')
+          tiles.scrollIntoView({ block: 'nearest' })
+          return
+        }
         const body = {
           name,
           mobile: digits,
           email: email || null,
-          source_id: Number(sourceSel.value) || null,
-          sub_source_id: Number(subSel.value) || null,
+          source_id: pickedSource,
           project_id: Number(wrap.querySelector('#lf-project_id').value) || null,
           requirements: wrap.querySelector('#lf-requirements').value.trim(),
           property_interest: wrap.querySelector('#lf-interest').value.trim()

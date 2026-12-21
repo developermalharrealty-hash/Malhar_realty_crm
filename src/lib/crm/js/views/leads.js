@@ -4,7 +4,7 @@
 import { state, api, can, loadMeta, buildQuery, defaultFilters, activeFilterCount } from '../api.js'
 import {
   icon, esc, toast, initials, openSheet, statusChip, emptyState, errorState,
-  skeletonCards, fmtDate, debounce, avatarColor, STATUS_META
+  skeletonCards, fmtDate, debounce, avatarColor, STATUS_META, STATUS_ORDER, sourceLogo
 } from '../ui.js'
 import { ctx } from '../context.js'
 
@@ -12,9 +12,9 @@ const PAGE_SIZE = 15
 
 const S = {
   filters: defaultFilters(),
-  category: 'all', // 'all' | 'New' | 'Warm' | 'Cold' | 'Win' | 'Lost'
+  category: 'all', // 'all' | a status | 'visits' | 'untouched'
   items: [],
-  counts: { all: 0, New: 0, Warm: 0, Cold: 0, Win: 0, Lost: 0 },
+  counts: { all: 0, visits: 0, untouched: 0 },
   sources: [],
   total: 0,
   page: 1,
@@ -34,12 +34,15 @@ export function markLeadsDirty() {
 
 function currentQuery() {
   const f = S.filters
-  const statusList = S.category === 'all' ? [] : [S.category]
+  const special = ['all', 'visits', 'untouched'].includes(S.category)
+  const statusList = special ? f.status : [S.category]
   return {
     search: f.search,
     status: statusList,
+    visit: S.category === 'visits' ? 1 : null,
+    untouched: S.category === 'untouched' ? 1 : null,
     source_id: f.source_id,
-    sub_source_id: f.sub_source_id,
+    channel: f.channel,
     presales_owner_id: f.presales_owner_id,
     project_id: f.project_id,
     lead_code: f.lead_code,
@@ -65,6 +68,11 @@ function leadCardHtml(lead) {
       </div>
       ${statusChip(lead.status)}
     </div>
+    ${lead.followup_due || lead.untouched ? `<div class="lc-flags">
+      ${lead.followup_due ? `<span class="flag flag-due">${icon('bell', 11)} Follow-up due</span>` : ''}
+      ${lead.untouched ? `<span class="flag flag-new">${icon('alert', 11)} Action needed</span>` : ''}
+      ${lead.visit_count ? `<span class="flag flag-visit">${icon('map', 11)} Visited</span>` : ''}
+    </div>` : lead.visit_count ? `<div class="lc-flags"><span class="flag flag-visit">${icon('map', 11)} ${esc(lead.last_visit_category || 'Visited')}</span></div>` : ''}
     <div class="lc-grid">
       <div class="lc-col">
         <div class="lc-field">
@@ -73,13 +81,13 @@ function leadCardHtml(lead) {
         </div>
         <div class="lc-field">
           <span class="lc-label">Source</span>
-          <span class="lc-value ${lead.source_name ? '' : 'is-empty'}">${esc(lead.source_name || 'Not set')}</span>
+          <span class="lc-value src-inline ${lead.source_name ? '' : 'is-empty'}">${sourceLogo(lead.source_icon || 'other', 16)} ${esc(lead.source_name || 'Not set')}</span>
         </div>
       </div>
       <div class="lc-col">
         <div class="lc-field">
-          <span class="lc-label">Sub Source</span>
-          <span class="lc-value ${lead.sub_source_name ? '' : 'is-empty'}">${esc(lead.sub_source_name || '—')}</span>
+          <span class="lc-label">Project</span>
+          <span class="lc-value ${lead.project_name ? '' : 'is-empty'}">${esc(lead.project_name || '—')}</span>
         </div>
         <div class="lc-field">
           <span class="lc-label">Presales Owner</span>
@@ -97,13 +105,13 @@ function leadCardHtml(lead) {
 
 function chipsHtml() {
   const c = S.counts
+  const st = (k) => ({ key: k, label: k, count: c[k] || 0, color: STATUS_META[k].color })
   const items = [
-    { key: 'all', label: 'All leads', count: c.all, color: '#157a6b' },
-    { key: 'New', label: 'New', count: c.New, color: STATUS_META.New.color },
-    { key: 'Warm', label: 'Warm', count: c.Warm, color: STATUS_META.Warm.color },
-    { key: 'Cold', label: 'Cold', count: c.Cold, color: STATUS_META.Cold.color },
-    { key: 'Win', label: 'Win', count: c.Win, color: STATUS_META.Win.color },
-    { key: 'Lost', label: 'Lost', count: c.Lost, color: STATUS_META.Lost.color }
+    { key: 'all', label: 'All leads', count: c.all || 0, color: '#157a6b' },
+    ...(c.untouched ? [{ key: 'untouched', label: 'Action needed', count: c.untouched, color: '#d72645' }] : []),
+    st('New'), st('Hot'), st('Warm'), st('Cold'), st('Ringing'), st('Out of Service'),
+    { key: 'visits', label: 'Visit Done', count: c.visits || 0, color: '#0d9488' },
+    st('Not Searching'), st('Win'), st('Lost')
   ]
   return items
     .map(
@@ -122,7 +130,8 @@ function activeFilterChipsHtml() {
   const chips = []
   const add = (key, label) => chips.push(`<span class="af-chip">${esc(label)}<button type="button" data-clear-filter="${key}" aria-label="Remove filter">${icon('x', 12)}</button></span>`)
   if (f.source_id) add('source_id', 'Source: ' + (meta.sources.find((s) => s.id === f.source_id)?.name || f.source_id))
-  if (f.sub_source_id) add('sub_source_id', 'Sub: ' + (meta.sub_sources.find((s) => s.id === f.sub_source_id)?.name || f.sub_source_id))
+  if (f.channel) add('channel', 'Via: ' + (CHANNELS.find((x) => x.key === f.channel)?.label || f.channel))
+  if (f.status.length && ['all', 'visits', 'untouched'].includes(S.category)) add('status', 'Status: ' + f.status.join(', '))
   if (f.presales_owner_id) add('presales_owner_id', 'Owner: ' + (meta.employees.find((e) => e.id === f.presales_owner_id)?.name || f.presales_owner_id))
   if (f.project_id) add('project_id', 'Project: ' + (meta.projects.find((p) => p.id === f.project_id)?.name || f.project_id))
   if (f.lead_code) add('lead_code', 'Lead #' + f.lead_code)
@@ -130,13 +139,20 @@ function activeFilterChipsHtml() {
   return chips.length ? `<div class="active-filters">${chips.join('')}</div>` : ''
 }
 
+const CHANNELS = [
+  { key: 'manual', label: 'Manual entry', icon: 'manual' },
+  { key: 'meta', label: 'Meta Lead Ads', icon: 'meta' },
+  { key: 'website', label: 'Website form', icon: 'website' },
+  { key: 'instagram_bio', label: 'Instagram bio form', icon: 'instagram' },
+  { key: 'facebook_bio', label: 'Facebook bio form', icon: 'facebook' }
+]
+
 function sourcesRowHtml() {
-  const names = S.sources.slice(0, 4).map((s) => s.name)
-  const label = names.length ? names.join(', ') : 'No sources yet'
+  const top = S.sources.slice(0, 5)
   return `<div class="sources-row">
     <button class="sources-line" type="button" data-action="source-filter">
-      ${icon('tag', 14)}
-      <span>Sources: <span class="src-names">${esc(label)}</span></span>
+      <span class="src-stack">${top.length ? top.map((s) => sourceLogo(s.icon || 'other', 20)).join('') : icon('tag', 14)}</span>
+      <span>${top.length ? `<span class="src-names">${esc(top.map((s) => s.name).join(', '))}</span>` : 'No sources yet'}</span>
     </button>
     <span class="sources-count">${S.total} lead${S.total === 1 ? '' : 's'}</span>
   </div>`
@@ -375,15 +391,15 @@ function decorate(view) {
 // ---------------------------------------------------------------------------
 async function openFilterSheet(view) {
   if (!state.meta) await loadMeta().catch(() => {})
-  const meta = state.meta || { sources: [], sub_sources: [], employees: [], projects: [] }
+  const meta = state.meta || { sources: [], employees: [], projects: [] }
   const f = { ...S.filters, status: [...S.filters.status] }
   const selectedStatuses = new Set(f.status)
 
-  const statusOptions = ['New', 'Warm', 'Cold', 'Win', 'Lost']
+  const statusOptions = STATUS_ORDER
     .map(
-      (st) => `<button type="button" class="status-opt ${selectedStatuses.has(st) ? 'selected' : ''}" data-fstatus="${st}">
-        <span class="so-radio"></span>
-        <span><span class="so-name">${st}</span><span class="so-hint" style="display:block">${st === 'New' ? 'Fresh enquiry' : st === 'Warm' ? 'Engaged prospect' : st === 'Cold' ? 'Needs nurturing' : st === 'Win' ? 'Converted' : 'Not interested'}</span></span>
+      (st) => `<button type="button" class="status-opt ${selectedStatuses.has(st) ? 'selected' : ''}" data-fstatus="${esc(st)}">
+        <span class="so-radio" style="--sc:${STATUS_META[st].color}"></span>
+        <span><span class="so-name">${esc(st)}</span><span class="so-hint" style="display:block">${esc(STATUS_META[st].hint)}</span></span>
       </button>`
     )
     .join('')
@@ -397,7 +413,7 @@ async function openFilterSheet(view) {
   const bodyHtml = `
     <div class="field">
       <label>Lead status</label>
-      <div class="status-picker" id="f-status-picker">${statusOptions}</div>
+      <div class="status-picker two-col" id="f-status-picker">${statusOptions}</div>
       <span class="hint">Select one or more. Leave empty for all statuses.</span>
     </div>
     <div class="field">
@@ -405,8 +421,8 @@ async function openFilterSheet(view) {
       <select class="select" id="f-source" name="source_id">${opt(meta.sources, f.source_id, 'All sources')}</select>
     </div>
     <div class="field">
-      <label for="f-subsource">Sub-source</label>
-      <select class="select" id="f-subsource" name="sub_source_id">${opt(meta.sub_sources, f.sub_source_id, 'All sub-sources')}</select>
+      <label for="f-channel">Came via</label>
+      <select class="select" id="f-channel" name="channel">${opt(CHANNELS, f.channel, 'All channels', 'key', 'label')}</select>
     </div>
     <div class="field">
       <label for="f-owner">Presales owner</label>
@@ -455,14 +471,6 @@ async function openFilterSheet(view) {
         }
       })
       const sourceSel = wrap.querySelector('#f-source')
-      const subSel = wrap.querySelector('#f-subsource')
-      sourceSel.addEventListener('change', () => {
-        const sid = Number(sourceSel.value) || null
-        const subs = sid ? meta.sub_sources.filter((s) => s.source_id === sid) : meta.sub_sources
-        subSel.innerHTML = opt(subs, null, 'All sub-sources')
-      })
-      if (f.source_id) sourceSel.dispatchEvent(new Event('change'))
-      if (f.sub_source_id) subSel.value = String(f.sub_source_id)
 
       wrap.querySelector('#filter-reset').addEventListener('click', () => {
         S.filters = defaultFilters()
@@ -481,7 +489,7 @@ async function openFilterSheet(view) {
           ...S.filters,
           status: Array.from(selectedStatuses),
           source_id: Number(sourceSel.value) || null,
-          sub_source_id: Number(subSel.value) || null,
+          channel: wrap.querySelector('#f-channel').value || null,
           presales_owner_id: Number(wrap.querySelector('#f-owner').value) || null,
           project_id: Number(wrap.querySelector('#f-project').value) || null,
           date_from: from,
@@ -489,8 +497,8 @@ async function openFilterSheet(view) {
           lead_code: wrap.querySelector('#f-leadcode').value.trim().replace(/^#/, '') || null
         }
         // If a single status was chosen in the panel, sync the chip highlight
-        if (S.filters.status.length === 1) S.category = S.filters.status[0]
-        else if (S.filters.status.length === 0 && S.category !== 'all') S.category = 'all'
+        if (S.filters.status.length === 1) { S.category = S.filters.status[0]; S.filters.status = [] }
+        else if (S.filters.status.length > 1) S.category = 'all'
         close()
         reloadAndRender(view)
       })
@@ -512,7 +520,7 @@ function openSourceSheet(view) {
   const rows = sources
     .map(
       (s) => `<button type="button" class="pipeline-opt ${S.filters.source_id === s.id ? 'selected' : ''}" data-src="${s.id}">
-        <span class="po-dot" style="background:#157a6b"></span>${esc(s.name)}
+        ${sourceLogo(s.icon || 'other', 24)}${esc(s.name)}
         <span class="po-meta">${s.count !== null && s.count !== undefined ? s.count + ' leads' : ''}</span>
       </button>`
     )
@@ -528,7 +536,6 @@ function openSourceSheet(view) {
       wrap.querySelectorAll('[data-src]').forEach((btn) => {
         btn.addEventListener('click', () => {
           S.filters.source_id = btn.dataset.src ? Number(btn.dataset.src) : null
-          S.filters.sub_source_id = null
           close()
           reloadAndRender(view)
         })
@@ -548,7 +555,7 @@ document.addEventListener('click', (e) => {
   if (clearFilter) {
     const key = clearFilter.dataset.clearFilter
     if (key === 'date') { S.filters.date_from = null; S.filters.date_to = null }
-    else if (key === 'source_id') { S.filters.source_id = null; S.filters.sub_source_id = null }
+    else if (key === 'status') S.filters.status = []
     else S.filters[key] = null
     clearFilter.closest('.af-chip').remove()
     reload(view)
@@ -584,3 +591,12 @@ document.addEventListener('click', (e) => {
     ctx.openNewLead && ctx.openNewLead(view)
   }
 })
+
+/** Open the lead list on one status / box (used by the dashboard boxes). */
+export function openLeadsWith(category) {
+  S.filters = defaultFilters()
+  S.category = category || 'all'
+  S.items = []
+  dirty = true
+  location.hash = '#/leads'
+}
