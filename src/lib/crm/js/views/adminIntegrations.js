@@ -1,17 +1,33 @@
 // ===========================================================================
-// MALHAR REALTY CRM — Admin › Integrations (Meta Lead Ads)
+// MALHAR REALTY CRM — Admin › Integrations
+//  • Website enquiry form, Instagram bio & Facebook bio forms (hosted links)
+//  • Meta Lead Ads (Facebook & Instagram ads)
 // ===========================================================================
 import { state, api } from '../api.js'
-import { icon, esc, toast, fmtWhen, errorState, formErrorHtml, confirmSheet } from '../ui.js'
+import { icon, esc, toast, fmtWhen, errorState, formErrorHtml, confirmSheet, sourceLogo } from '../ui.js'
 
 let S = null
+let FORMS = []
 
-export async function loadIntegrations(view, body) {
-  body.innerHTML = `<div class="sk-card" style="height:120px"></div><div class="sk-card" style="height:260px"></div>`
+const FORM_LOGO = { website: 'website', instagram_bio: 'instagram', facebook_bio: 'facebook' }
+const FORM_HELP = {
+  website: 'Embed on your website or link the “Enquire now” button. Every submission becomes a lead and is auto-assigned.',
+  instagram_bio: 'Paste this link in your Instagram bio (Edit profile → Links). Leads arrive tagged “Instagram Bio”.',
+  facebook_bio: 'Add this link to your Facebook Page (Edit → Website / action button). Leads arrive tagged “Facebook Bio”.'
+}
+
+export async function loadIntegrations(view, root) {
+  root.innerHTML = `<div class="sk-card" style="height:120px"></div><div class="sk-card" style="height:260px"></div>`
   try {
-    S = await api('/admin/integrations/meta')
-    draw(view, body)
+    const [meta, forms] = await Promise.all([api('/admin/integrations/meta'), api('/admin/integrations/forms')])
+    S = meta
+    FORMS = forms.forms || []
+    root.innerHTML = `<div class="form-sec">Lead forms</div><div id="forms-slot"></div><div class="form-sec" style="margin-top:16px">Meta Lead Ads</div><div id="meta-slot"></div>`
+    drawForms(root.querySelector('#forms-slot'))
+    draw(view, root.querySelector('#meta-slot'))
+    return
   } catch (e) {
+    const body = root
     body.innerHTML = errorState(e.message || 'Unable to load integrations')
     body.querySelector('[data-retry]')?.addEventListener('click', () => loadIntegrations(view, body))
   }
@@ -37,7 +53,7 @@ function draw(view, body) {
   body.innerHTML = `
     <section class="panel int-card">
       <div class="int-head">
-        <span class="int-logo" aria-hidden="true">f</span>
+        ${sourceLogo('meta', 40)}
         <div style="flex:1;min-width:0">
           <div class="rc-title" style="font-size:15px">Meta Lead Ads</div>
           <div class="rc-sub">Facebook &amp; Instagram lead forms → CRM leads instantly</div>
@@ -247,5 +263,65 @@ function bind(view, body) {
     } catch (e) {
       toast(e.message, 'err')
     }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Website / Instagram bio / Facebook bio forms
+// ---------------------------------------------------------------------------
+function drawForms(slot) {
+  const projects = ((state.meta && state.meta.projects) || []).filter((p) => p.active !== 0)
+  slot.innerHTML = `<div class="list-gap">${FORMS.map((f) => `<section class="panel int-card form-card ${f.enabled ? '' : 'off'}" data-ch="${f.channel}">
+      <div class="int-head">
+        ${sourceLogo(FORM_LOGO[f.channel], 40)}
+        <div style="flex:1;min-width:0">
+          <div class="rc-title" style="font-size:15px">${esc(f.label)}</div>
+          <div class="rc-sub">${f.leads} lead${f.leads === 1 ? '' : 's'}${f.last_at ? ' · last ' + esc(fmtWhen(f.last_at)) : ''}</div>
+        </div>
+        <label class="switch" title="${f.enabled ? 'Accepting enquiries' : 'Turned off'}"><input type="checkbox" data-f="enabled" ${f.enabled ? 'checked' : ''} /><span class="sw-track"></span></label>
+      </div>
+      <p class="muted-p" style="margin:10px 0 8px">${esc(FORM_HELP[f.channel] || '')}</p>
+      <div class="link-box"><span class="mono">${esc(f.link)}</span></div>
+      <div class="int-actions">
+        <button type="button" class="btn btn-soft btn-sm" data-copy="${esc(f.link)}">${icon('copy', 13)} Copy link</button>
+        <a class="btn btn-ghost btn-sm" href="${esc(f.link)}" target="_blank" rel="noopener">${icon('link', 13)} Open form</a>
+        ${f.channel === 'website' ? `<button type="button" class="btn btn-ghost btn-sm" data-copy="${esc(f.embed)}">${icon('globe', 13)} Copy embed code</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-copy="${esc(f.endpoint)}">${icon('copy', 13)} Copy API endpoint</button>` : ''}
+      </div>
+      <div class="field-row" style="margin-top:10px">
+        <div class="field"><label>Heading</label><input class="input" data-f="title" maxlength="60" value="${esc(f.title || '')}" /></div>
+        <div class="field"><label>Default project</label><select class="select" data-f="project_id"><option value="">Customer chooses</option>${projects.map((p) => `<option value="${p.id}" ${p.id === f.project_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" data-regen style="color:#b42318">${icon('refresh', 13)} New link (old link stops working)</button>
+    </section>`).join('')}</div>
+    <p class="muted-p" style="font-size:11.5px">${icon('info', 11)} Forms are spam-protected (hidden honeypot + rate limit) and duplicates are merged into the existing lead as a re-enquiry.</p>`
+
+  slot.querySelectorAll('[data-copy]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copy); toast('Copied', 'ok') } catch (e) { toast('Copy failed — select and copy manually', 'err') }
+    })
+  )
+  const save = async (ch, patch, msg) => {
+    try {
+      const res = await api('/admin/integrations/forms/' + ch, { method: 'POST', body: patch })
+      FORMS = FORMS.map((f) => (f.channel === ch ? res.form : f))
+      drawForms(slot)
+      toast(msg || 'Saved', 'ok')
+    } catch (e) { toast(e.message || 'Could not save', 'err') }
+  }
+  slot.querySelectorAll('[data-ch]').forEach((card) => {
+    const ch = card.dataset.ch
+    card.querySelector('[data-f="enabled"]').addEventListener('change', (e) => save(ch, { enabled: e.target.checked }, e.target.checked ? 'Form is live' : 'Form turned off'))
+    card.querySelector('[data-f="project_id"]').addEventListener('change', (e) => save(ch, { project_id: e.target.value ? Number(e.target.value) : null }))
+    card.querySelector('[data-f="title"]').addEventListener('change', (e) => save(ch, { title: e.target.value.trim() }))
+    card.querySelector('[data-regen]').addEventListener('click', () =>
+      confirmSheet({
+        title: 'Create a new link?',
+        message: 'The current link and embed code will stop working. Update your bio / website with the new link.',
+        confirmLabel: 'New link',
+        danger: true,
+        onConfirm: () => save(ch, { regenerate: true }, 'New link created')
+      })
+    )
   })
 }

@@ -24,10 +24,13 @@ function prettyDate(iso) {
 }
 
 const DATASETS = [
-  { key: 'leads', label: 'Leads', hint: 'All lead details, owners, source, Meta campaign' },
+  { key: 'leads', label: 'Leads', hint: 'All lead details, owners, source, visits, Meta campaign' },
+  { key: 'calls', label: 'Call log', hint: 'Every logged call with outcome & note' },
+  { key: 'visits', label: 'Site visits', hint: 'Projects shown, category & remark' },
   { key: 'followups', label: 'Follow-ups', hint: 'Due date in range, status & outcome' },
   { key: 'activities', label: 'Activity log', hint: 'Every call, remark, stage change' },
   { key: 'sales', label: 'Sales outcomes', hint: 'Won / lost with deal value' },
+  { key: 'bookings', label: 'Bookings & brokerage', hint: 'Invoices with GST, received & balance' },
   { key: 'employees', label: 'Employees', hint: 'Team list (not date filtered)' }
 ]
 

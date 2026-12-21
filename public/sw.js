@@ -2,7 +2,7 @@
 //  • app-shell cache for offline start
 //  • API is always network-only (private CRM data is never cached)
 //  • Chrome push notifications (new leads, assignments, follow-up reminders)
-const VERSION = 'malhar-crm-v4'
+const VERSION = 'malhar-crm-v5'
 const SHELL_CACHE = `${VERSION}-shell`
 const SHELL_ASSETS = [
   '/',
@@ -94,7 +94,9 @@ self.addEventListener('push', (event) => {
     badge: data.badge || '/static/icons/favicon-32.png',
     tag: data.tag || undefined,
     renotify: !!data.tag,
-    requireInteraction: false,
+    silent: false,
+    vibrate: data.type === 'followup_due' ? [260, 120, 260, 120, 420] : [180, 90, 180],
+    requireInteraction: data.type === 'followup_due' || data.type === 'lead_assigned',
     data: { url: data.url || '/#/leads' }
   }
   event.waitUntil(

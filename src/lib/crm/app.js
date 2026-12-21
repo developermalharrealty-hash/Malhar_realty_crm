@@ -2,17 +2,22 @@
 // MALHAR REALTY — Presales CRM · application entry (router + shell)
 // ===========================================================================
 import { state, api, setSession, clearSession, restoreToken, can, isAdmin, loadMeta, buildQuery } from './js/api.js'
-import { icon, toast, esc, initials, openSheet, closeSheet, confirmSheet, avatarColor } from './js/ui.js'
+import { icon, toast, esc, initials, openSheet, closeSheet, confirmSheet, avatarColor, playChime } from './js/ui.js'
 import { ctx } from './js/context.js'
 import { renderLogin } from './js/views/login.js'
 import { renderLeads, markLeadsDirty } from './js/views/leads.js'
 import { renderLeadDetail } from './js/views/leadDetail.js'
 import { renderFollowups } from './js/views/followups.js'
-import { renderSales } from './js/views/sales.js'
 import { renderReports } from './js/views/reports.js'
 import { renderAdmin } from './js/views/admin.js'
 import { renderMore } from './js/views/more.js'
 import { renderNotifications } from './js/views/notifications.js'
+import { renderMyReport } from './js/views/myReport.js'
+import { renderVisits } from './js/views/visits.js'
+import { renderProjects } from './js/views/projects.js'
+import { renderBookings } from './js/views/bookings.js'
+import { startPrivacyShield, stopPrivacyShield } from './js/privacy.js'
+ctx.restartPrivacy = () => startPrivacyShield()
 import { syncPushSilently, pushPermission, pushSupported, enablePush, disablePush } from './js/push.js'
 import './js/views/leadForm.js'
 
@@ -83,8 +88,10 @@ function bottomNavHtml(active) {
   const items = [
     { key: 'leads', label: 'Leads', ico: 'users', href: '#/leads' },
     { key: 'followups', label: 'Follow-ups', ico: 'bell', href: '#/followups' },
-    { key: 'sales', label: 'Sales', ico: 'cart', href: '#/sales' },
-    { key: 'reports', label: 'Reports', ico: 'chart', href: '#/reports' }
+    { key: 'dashboard', label: isAdmin() ? 'Dashboard' : 'My Dashboard', ico: 'grid', href: '#/dashboard' },
+    isAdmin()
+      ? { key: 'bookings', label: 'Bookings', ico: 'receipt', href: '#/bookings' }
+      : { key: 'my-report', label: 'My Report', ico: 'clipboard', href: '#/my-report' }
   ]
   const overdue = ctx.fuCounts.overdue || 0
   return items
@@ -118,8 +125,10 @@ function openDrawer() {
       <div class="ds-title">Workspace</div>
       <a class="drawer-item" href="#/leads" data-drawer-link><span class="di-ico">${icon('users', 17)}</span>Leads<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
       <a class="drawer-item" href="#/followups" data-drawer-link><span class="di-ico">${icon('bell', 17)}</span>Follow-ups${ctx.fuCounts.overdue ? `<span class="di-count" style="color:#c11f3e">${ctx.fuCounts.overdue} overdue</span>` : ''}</a>
-      <a class="drawer-item" href="#/sales" data-drawer-link><span class="di-ico">${icon('cart', 17)}</span>Sales</a>
-      <a class="drawer-item" href="#/reports" data-drawer-link><span class="di-ico">${icon('chart', 17)}</span>Reports</a>
+      <a class="drawer-item" href="#/visits" data-drawer-link><span class="di-ico">${icon('map', 17)}</span>Visit Done</a>
+      <a class="drawer-item" href="#/projects" data-drawer-link><span class="di-ico">${icon('building', 17)}</span>Projects</a>
+      <a class="drawer-item" href="#/dashboard" data-drawer-link><span class="di-ico">${icon('grid', 17)}</span>${admin ? 'Dashboard' : 'My Dashboard'}</a>
+      <a class="drawer-item" href="#/my-report" data-drawer-link><span class="di-ico">${icon('clipboard', 17)}</span>${admin ? 'Team daily report' : 'My Report (today)'}</a>
       <a class="drawer-item" href="#/notifications" data-drawer-link><span class="di-ico">${icon('bell', 17)}</span>Notifications${ctx.unread ? `<span class="di-count">${ctx.unread} new</span>` : ''}</a>
       <a class="drawer-item" href="#/more" data-drawer-link><span class="di-ico">${icon('info', 17)}</span>Account &amp; install</a>
     </div>
@@ -127,13 +136,13 @@ function openDrawer() {
       admin
         ? `<div class="drawer-section">
       <div class="ds-title">Administration</div>
-      <a class="drawer-item" href="#/admin/employees" data-drawer-link><span class="di-ico">${icon('user', 17)}</span>Employees<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
-      <a class="drawer-item" href="#/admin/sources" data-drawer-link><span class="di-ico">${icon('layers', 17)}</span>Sources &amp; Sub-sources<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
-      <a class="drawer-item" href="#/admin/projects" data-drawer-link><span class="di-ico">${icon('building', 17)}</span>Projects<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+      <a class="drawer-item" href="#/bookings" data-drawer-link><span class="di-ico">${icon('receipt', 17)}</span>Bookings &amp; brokerage<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+      <a class="drawer-item" href="#/admin/employees" data-drawer-link><span class="di-ico">${icon('user', 17)}</span>Employees &amp; distribution<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+      <a class="drawer-item" href="#/admin/sources" data-drawer-link><span class="di-ico">${icon('layers', 17)}</span>Lead sources<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
       <a class="drawer-item" href="#/admin/pipelines" data-drawer-link><span class="di-ico">${icon('settings', 17)}</span>Pipelines<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
       <a class="drawer-item" href="#/admin/integrations" data-drawer-link><span class="di-ico">${icon('swap', 17)}</span>Integrations<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+      <a class="drawer-item" href="#/admin/privacy" data-drawer-link><span class="di-ico">${icon('shield', 17)}</span>Privacy Shield<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
       <a class="drawer-item" href="#/admin/export" data-drawer-link><span class="di-ico">${icon('download', 17)}</span>Export data<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
-      <a class="drawer-item" href="#/admin/audit" data-drawer-link><span class="di-ico">${icon('eye', 17)}</span>Audit log<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
     </div>`
         : ''
     }
@@ -229,6 +238,8 @@ async function doLogout() {
   } catch (e) {
     /* ignore */
   }
+  ctx.leaveGuard = null
+  stopPrivacyShield()
   clearSession()
   state.pipelineFilter = null
   state.meta = null
@@ -299,14 +310,18 @@ function renderRoute() {
     activeNav = 'leads'
     showNav = false
     headerMode = 'none'
-  } else if (seg[0] === 'more' || seg[0] === 'notifications') {
+  } else if (['more', 'notifications', 'visits', 'projects'].includes(seg[0])) {
     activeNav = ''
     showNav = false
     headerMode = 'none'
   } else if (seg[0] === 'followups') activeNav = 'followups'
-  else if (seg[0] === 'sales') activeNav = 'sales'
-  else if (seg[0] === 'reports') activeNav = 'reports'
+  else if (seg[0] === 'dashboard' || seg[0] === 'reports') activeNav = 'dashboard'
+  else if (seg[0] === 'bookings' || seg[0] === 'sales') activeNav = isAdmin() ? 'bookings' : 'dashboard'
+  else if (seg[0] === 'my-report') activeNav = isAdmin() ? '' : 'my-report'
   else activeNav = 'leads'
+
+  // The action lock belongs to one lead screen only.
+  if (seg[0] !== 'lead') ctx.leaveGuard = null
 
   // header — sub-pages render their own sticky sub-header inside #view
   if (headerMode === 'main') headerSlot.innerHTML = mainHeaderHtml()
@@ -337,10 +352,21 @@ function renderRoute() {
         renderFollowups(view)
         break
       case 'sales':
-        renderSales(view)
+      case 'bookings':
+        renderBookings(view, seg[0] === 'sales' ? 'sales' : seg[1] || 'list')
         break
       case 'reports':
+      case 'dashboard':
         renderReports(view)
+        break
+      case 'my-report':
+        renderMyReport(view)
+        break
+      case 'visits':
+        renderVisits(view)
+        break
+      case 'projects':
+        renderProjects(view)
         break
       case 'admin':
         renderAdmin(view, seg[1] || 'employees')
@@ -395,9 +421,9 @@ async function refreshUnread() {
   if (!state.token) return
   try {
     const { unread } = await api('/notifications/unread-count')
-    if (lastUnread !== null && unread > lastUnread && document.visibilityState === 'visible') {
-      toast(`${unread - lastUnread} new notification${unread - lastUnread === 1 ? '' : 's'}`, 'ok')
+    if (lastUnread !== null && unread > lastUnread) {
       markLeadsDirty()
+      announceNewNotifications(unread - lastUnread)
     }
     lastUnread = unread
     ctx.unread = unread
@@ -411,12 +437,28 @@ async function refreshUnread() {
   }
 }
 ctx.refreshUnread = refreshUnread
+
+/** Chime + toast with the newest notification's title. */
+async function announceNewNotifications(count) {
+  let latest = null
+  try {
+    const res = await api('/notifications?limit=1')
+    latest = (res.notifications || res.items || [])[0] || null
+  } catch (e) {
+    /* ignore */
+  }
+  const urgent = latest && latest.type === 'followup_due'
+  playChime(urgent ? 'urgent' : 'lead')
+  if (document.visibilityState === 'visible') {
+    toast(latest ? latest.title : `${count} new notification${count === 1 ? '' : 's'}`, urgent ? 'err' : 'ok')
+  }
+}
 setInterval(() => {
   if (document.visibilityState === 'visible') {
     refreshUnread()
     refreshFollowupsBadge()
   }
-}, 45000)
+}, 30000)
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') refreshUnread()
 })
@@ -466,7 +508,7 @@ async function boot() {
   // Register service worker (PWA)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js?v=4', { scope: '/' }).catch(() => {})
+      navigator.serviceWorker.register('/sw.js?v=5', { scope: '/' }).catch(() => {})
     })
   }
 
@@ -483,6 +525,7 @@ async function boot() {
     await loadMeta()
     await Promise.all([refreshFollowupsBadge(), refreshUnread()])
     syncPushSilently()
+    startPrivacyShield()
   } catch (e) {
     clearSession()
     renderRoute()
@@ -493,12 +536,20 @@ async function boot() {
   renderRoute()
 }
 
-// Re-render on hash change
+// Re-render on hash change (unless the open lead still needs an action).
+let currentHash = location.hash
 window.addEventListener('hashchange', () => {
   if (!state.user) {
+    currentHash = location.hash
     renderRoute()
     return
   }
+  if (ctx.leaveGuard && location.hash !== currentHash && ctx.leaveGuard.blocks(location.hash)) {
+    history.pushState(null, '', currentHash)
+    ctx.leaveGuard.onBlocked()
+    return
+  }
+  currentHash = location.hash
   // Returning to the lead list from a detail page must reflect any mutations
   if (parseRoute().seg[0] !== 'lead') markLeadsDirty()
   renderRoute()
@@ -524,6 +575,14 @@ ctx._showShell = () => {
   renderRoute()
 }
 
+// Warn before closing the tab while a lead still needs an action.
+window.addEventListener('beforeunload', (e) => {
+  if (ctx.leaveGuard && !ctx.suppressUnload) {
+    e.preventDefault()
+    e.returnValue = ''
+  }
+})
+
 window.__crmBoot = boot
 boot()
 
@@ -532,9 +591,11 @@ ctx.onLoggedIn = async () => {
   root().innerHTML = shellHtml()
   lastRouteKey = ''
   lastUnread = null
+  currentHash = location.hash
   renderRoute()
   refreshFollowupsBadge()
   refreshUnread()
   syncPushSilently()
   maybePromptPush()
+  startPrivacyShield()
 }

@@ -1,10 +1,12 @@
 // ===========================================================================
-// MALHAR REALTY CRM — Admin screens (employees, sources, projects, pipelines)
+// MALHAR REALTY CRM — Admin screens (employees & distribution, sources,
+// projects, pipelines, privacy shield, integrations, export)
 // ===========================================================================
 import { state, api, loadMeta, isAdmin } from '../api.js'
 import {
   icon, esc, toast, openSheet, closeSheet, confirmSheet, emptyState, errorState,
-  formErrorHtml, clearFormErrors, setFieldError, avatarColor, initials, fmtWhen, fmtDate
+  formErrorHtml, clearFormErrors, setFieldError, avatarColor, initials, fmtWhen, fmtDate,
+  sourceLogo, SOURCE_ICON_LABELS
 } from '../ui.js'
 import { ctx } from '../context.js'
 import { loadIntegrations } from './adminIntegrations.js'
@@ -36,15 +38,16 @@ export function renderAdmin(view, tab) {
   }
 
   const titles = {
-    employees: { title: 'Employees', sub: 'Team members & roles' },
-    sources: { title: 'Lead Sources', sub: 'Sources & sub-sources' },
+    employees: { title: 'Employees', sub: 'Team, roles & lead distribution' },
+    sources: { title: 'Lead Sources', sub: 'Where leads come from' },
     projects: { title: 'Projects', sub: 'Property projects' },
     pipelines: { title: 'Pipelines', sub: 'Sales pipelines' },
-    integrations: { title: 'Integrations', sub: 'Meta Lead Ads connection' },
+    integrations: { title: 'Integrations', sub: 'Meta, website & bio forms' },
     export: { title: 'Export data', sub: 'Download CRM data by date' },
-    audit: { title: 'Audit log', sub: 'Security & admin activity' }
+    privacy: { title: 'Privacy Shield', sub: 'Protect customer data on screen' }
   }
-  const noAdd = ['integrations', 'export', 'audit'].includes(currentTab)
+  if (currentTab === 'audit') currentTab = 'privacy'
+  const noAdd = ['integrations', 'export', 'privacy'].includes(currentTab)
   const t = titles[currentTab] || titles.employees
 
   view.innerHTML = `<header class="sub-header">
@@ -81,7 +84,7 @@ async function loadTab(view) {
     else if (currentTab === 'pipelines') await loadPipelines(view, body)
     else if (currentTab === 'integrations') await loadIntegrations(view, body)
     else if (currentTab === 'export') loadExport(view, body)
-    else if (currentTab === 'audit') await loadAudit(view, body)
+    else if (currentTab === 'privacy') await loadPrivacy(view, body)
   } catch (err) {
     body.innerHTML = errorState(err.message || 'Unable to load data')
   }
@@ -91,21 +94,21 @@ async function loadTab(view) {
 // Employees
 // ---------------------------------------------------------------------------
 async function loadEmployees(view, body) {
-  const data = await api('/admin/employees')
+  const [data, dist] = await Promise.all([api('/admin/employees'), api('/leads/distribution').catch(() => null)])
   const list = data.employees || []
   if (!list.length) {
     body.innerHTML = `<div class="panel">${emptyState({ iconName: 'users', title: 'No employees yet', text: 'Add your first team member.', actionLabel: 'Add employee', actionAttr: 'data-admin-add' })}</div>`
     body.querySelector('[data-admin-add]')?.addEventListener('click', () => openAddSheet(view))
     return
   }
-  body.innerHTML = `<div class="list-gap">${list
+  body.innerHTML = `${distributionHtml(dist)}<div class="list-gap">${list
     .map(
       (e) => `<button type="button" class="row-card" data-emp="${e.id}">
         <span class="rc-icon" style="background:${esc(avatarColor(null, e.name))}20;color:${esc(avatarColor(null, e.name))}">${esc(initials(e.name))}</span>
         <span class="rc-main">
           <span class="rc-title">${esc(e.name)} ${!e.active ? '<span class="pill grey" style="margin-left:4px;font-size:9.5px">Inactive</span>' : ''}</span>
           <span class="rc-sub">${esc(ROLE_LABEL[e.role] || e.role)} · ${esc(e.username)} · ${e.presales_leads + e.sales_leads} leads</span>
-          <span class="rc-sub" style="font-size:10.5px">${e.last_login_at ? 'Last login ' + esc(fmtWhen(e.last_login_at)) : 'Never logged in'}${e.pipeline_name ? ' · ' + esc(e.pipeline_name) : ''}</span>
+          <span class="rc-sub" style="font-size:10.5px">${e.last_login_at ? 'Last login ' + esc(fmtWhen(e.last_login_at)) : 'Never logged in'}${e.pipeline_name ? ' · ' + esc(e.pipeline_name) : ''}${e.role === 'presales' && e.active ? (e.receives_leads === false ? ' · <b style="color:#b42318">Auto leads off</b>' : ' · <b style="color:#0f8a4b">Gets auto leads</b>') : ''}</span>
         </span>
         <span class="rc-right">${icon('chevronRight', 16)}</span>
       </button>`
@@ -115,6 +118,22 @@ async function loadEmployees(view, body) {
   body.querySelectorAll('[data-emp]').forEach((el) => {
     el.addEventListener('click', () => openEmployeeSheet(view, map.get(Number(el.dataset.emp))))
   })
+}
+
+function distributionHtml(d) {
+  if (!d) return ''
+  const groups = (d.pipelines || []).filter((p) => p.members.length)
+  return `<section class="panel dist-panel">
+    <div class="panel-title">${icon('swap', 14)} Auto lead distribution <span class="panel-extra">today</span></div>
+    <p class="muted-p" style="margin:0 0 8px">Every new lead from Meta, website, bio forms or manual entry (when no owner is chosen) is given to the presales person with the fewest auto-assigned leads today — so 3 leads for 3 people means 1 each.</p>
+    ${groups.length ? groups.map((g) => {
+      const max = Math.max(1, ...g.members.map((m) => m.today))
+      return `${groups.length > 1 ? `<div class="dist-pipe">${esc(g.pipeline_name)}</div>` : ''}
+        ${g.members.map((m) => `<div class="dist-row"><span class="dist-name">${esc(m.name)}</span>
+          <span class="bar-track"><span class="bar-fill" style="width:${Math.max(4, Math.round((m.today / max) * 100))}%"></span></span><b>${m.today}</b></div>`).join('')}`
+    }).join('') : `<p class="muted-p">No presales employees are receiving leads. Turn on “Receives auto-distributed leads” for at least one presales employee.</p>`}
+    ${(d.excluded || []).length ? `<p class="muted-p" style="margin:8px 0 0;font-size:11.5px">${icon('info', 11)} Not receiving: ${d.excluded.map((u) => esc(u.name)).join(', ')}</p>` : ''}
+  </section>`
 }
 
 function openAddSheet(view) {
@@ -144,6 +163,10 @@ function openEmployeeSheet(view, emp) {
       <div class="field"><label for="emp-email">Email (optional)</label><input class="input" id="emp-email" name="email" type="email" placeholder="name@malharrealty.com" value="${esc(emp && emp.email ? emp.email : '')}" /></div>
       <div class="field"><label for="emp-phone">Phone (optional)</label><input class="input" id="emp-phone" name="phone" type="tel" inputmode="numeric" placeholder="10-digit mobile" value="${esc(emp && emp.phone ? emp.phone : '')}" /></div>
       <div class="field"><label for="emp-pipeline">Pipeline</label><select class="select" id="emp-pipeline" name="pipeline_id">${pipelineOpts}</select></div>
+      <div class="field" id="emp-rl-field"><label>Lead distribution</label>
+        <label class="switch-row"><span class="switch"><input type="checkbox" id="emp-receives" ${!emp || emp.receives_leads !== false ? 'checked' : ''} /><span class="sw-track"></span></span>Receives auto-distributed leads</label>
+        <p class="field-hint">Presales only. Turn off for someone on leave — new leads go to the rest of the team equally.</p>
+      </div>
       <div class="field"><label for="emp-password">${isEdit ? 'New password (leave blank to keep)' : 'Password'}</label><input class="input" id="emp-password" name="password" type="password" placeholder="${isEdit ? '••••••••' : 'Min 8 characters, letters + numbers'}" autocomplete="new-password" /><p class="field-hint">${isEdit ? 'Setting a new password signs this employee out of all devices.' : 'Share this password with the employee securely.'}</p></div>
       ${isEdit ? `<div class="field"><label>Account status</label>
         <label style="display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;color:#2b3152;text-transform:none;letter-spacing:0">
@@ -162,6 +185,10 @@ function openEmployeeSheet(view, emp) {
     onMount(wrap) {
       const errBox = wrap.querySelector('#emp-err')
       const saveBtn = wrap.querySelector('#emp-save')
+      const roleSel = wrap.querySelector('#emp-role')
+      const syncRl = () => { wrap.querySelector('#emp-rl-field').hidden = roleSel.value !== 'presales' }
+      roleSel.addEventListener('change', syncRl)
+      syncRl()
       wrap.querySelector('#emp-transfer')?.addEventListener('click', () => openTransferSheet(view, emp))
       wrap.querySelector('#emp-revoke')?.addEventListener('click', async () => {
         try {
@@ -176,7 +203,7 @@ function openEmployeeSheet(view, emp) {
         const name = wrap.querySelector('#emp-name').value.trim()
         const role = wrap.querySelector('#emp-role').value
         if (name.length < 2) { errBox.innerHTML = formErrorHtml('Please enter the employee name.'); return }
-        const body = { name, role, email: wrap.querySelector('#emp-email').value.trim(), phone: wrap.querySelector('#emp-phone').value.trim(), pipeline_id: Number(wrap.querySelector('#emp-pipeline').value) || null }
+        const body = { name, role, email: wrap.querySelector('#emp-email').value.trim(), phone: wrap.querySelector('#emp-phone').value.trim(), pipeline_id: Number(wrap.querySelector('#emp-pipeline').value) || null, receives_leads: wrap.querySelector('#emp-receives').checked }
         const password = wrap.querySelector('#emp-password').value
         const pwBad = (pw) => pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)
         body.username = wrap.querySelector('#emp-username').value.trim()
@@ -221,7 +248,7 @@ function openTransferSheet(view, emp) {
         <select class="select" id="tr-to"><option value="">Select employee</option>${others.map((e) => `<option value="${e.id}">${esc(e.name)} · ${esc(ROLE_LABEL[e.role] || e.role)}</option>`).join('')}</select>
       </div>
       <label style="display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;color:#2b3152">
-        <span class="switch"><input type="checkbox" id="tr-open" checked /><span class="sw-track"></span></span>Only open leads (skip Won / Lost)
+        <span class="switch"><input type="checkbox" id="tr-open" checked /><span class="sw-track"></span></span>Only open leads (skip closed leads)
       </label>`,
     footerHtml: `<button type="button" class="btn btn-ghost" data-close>Cancel</button>
       <button type="button" class="btn btn-primary" id="tr-save">${icon('swap', 16)} Transfer</button>`,
@@ -247,25 +274,45 @@ function openTransferSheet(view, emp) {
 }
 
 // ---------------------------------------------------------------------------
-// Audit log
+// Privacy Shield
 // ---------------------------------------------------------------------------
-async function loadAudit(view, body) {
-  const data = await api('/admin/audit')
-  const items = data.items || []
-  if (!items.length) {
-    body.innerHTML = `<div class="panel">${emptyState({ iconName: 'info', title: 'No activity yet', text: 'Logins, employee changes, exports and integration changes appear here.' })}</div>`
-    return
-  }
-  body.innerHTML = `<div class="panel" style="padding:4px 12px">${items
-    .map((a) => `<div class="int-event">
-        <span class="int-ev-dot ${/failed/.test(a.action) ? 'error' : 'created'}"></span>
-        <div style="flex:1;min-width:0">
-          <div class="rc-title" style="font-size:12.5px">${esc(a.action.replace(/[._]/g, ' '))}</div>
-          <div class="rc-sub" style="white-space:normal">${esc(a.user_name)}${a.target ? ' · ' + esc(a.target) : ''}${a.detail ? ' · ' + esc(a.detail) : ''}</div>
-        </div>
-        <div class="rc-sub" style="font-size:10.5px;text-align:right">${esc(fmtWhen(a.created_at))}<br/>${esc(a.ip || '')}</div>
-      </div>`)
-    .join('')}</div>`
+const PRIVACY_OPTIONS = [
+  ['enabled', 'Privacy Shield on', 'Master switch for all protections below.'],
+  ['blackout_on_switch', 'Blackout on tab / app switch', 'Screen goes black the moment the CRM loses focus — app switcher previews and most screen-capture tools see nothing.'],
+  ['watermark', 'Personal watermark', 'Faint name · username · date across the screen, so any photo of the screen is traceable.'],
+  ['block_copy', 'Block copy & right-click', 'Text cannot be selected or copied (typing in forms still works).'],
+  ['block_screenshot_keys', 'Block screenshot keys', 'PrintScreen / Cmd+Shift / Win+Shift black out the screen and the attempt is reported.'],
+  ['block_print', 'Block printing', 'Ctrl/Cmd+P and browser print show a blank page.'],
+  ['alert_admins', 'Alert admins on attempts', 'You get a notification when an employee tries to copy, print or screenshot.'],
+  ['apply_to_admins', 'Apply to administrators too', 'Off by default so admins can print invoices and reports.']
+]
+
+async function loadPrivacy(view, body) {
+  const { privacy } = await api('/admin/privacy')
+  body.innerHTML = `<section class="panel shield-hero">
+      <span class="sh-ico">${icon('shield', 26)}</span>
+      <div><b>${privacy.enabled ? 'Shield is active' : 'Shield is off'}</b><span>Protects customer numbers and data on employees' screens. Changes apply when employees next open or refresh the CRM.</span></div>
+    </section>
+    <section class="panel" style="padding:4px 14px">
+      ${PRIVACY_OPTIONS.map(([k, label, hint]) => `<label class="set-row ${k !== 'enabled' && !privacy.enabled ? 'dim' : ''}">
+        <span class="set-text"><b>${esc(label)}</b><span>${esc(hint)}</span></span>
+        <span class="switch"><input type="checkbox" data-pk="${k}" ${privacy[k] ? 'checked' : ''} /><span class="sw-track"></span></span>
+      </label>`).join('')}
+    </section>
+    <p class="muted-p" style="font-size:11.5px">${icon('info', 11)} No website can fully stop a phone camera or every OS screenshot. The shield blocks common capture methods, hides the screen when focus is lost, and makes every capture traceable to the employee.</p>`
+  body.querySelectorAll('[data-pk]').forEach((el) =>
+    el.addEventListener('change', async () => {
+      try {
+        await api('/admin/privacy', { method: 'PUT', body: { [el.dataset.pk]: el.checked } })
+        toast('Privacy settings saved', 'ok')
+        if (el.dataset.pk === 'enabled' || el.dataset.pk === 'apply_to_admins') loadTab(view)
+        if (ctx.restartPrivacy) ctx.restartPrivacy()
+      } catch (err) {
+        el.checked = !el.checked
+        toast(err.message || 'Could not save', 'err')
+      }
+    })
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -275,35 +322,27 @@ async function loadSources(view, body) {
   const data = await api('/admin/sources')
   const list = data.sources || []
   if (!list.length) {
-    body.innerHTML = `<div class="panel">${emptyState({ iconName: 'tag', title: 'No lead sources', text: 'Add sources like CP, Facebook Ads or Malhar Realty.', actionLabel: 'Add source', actionAttr: 'data-admin-add' })}</div>`
+    body.innerHTML = `<div class="panel">${emptyState({ iconName: 'tag', title: 'No lead sources', text: 'Add sources like Channel Partner, Walk-in or Referral.', actionLabel: 'Add source', actionAttr: 'data-admin-add' })}</div>`
     body.querySelector('[data-admin-add]')?.addEventListener('click', () => openAddSheet(view))
     return
   }
-  body.innerHTML = `<div class="list-gap">${list
-    .map(
-      (s) => `<div class="panel" style="padding:12px 13px">
-        <div style="display:flex;align-items:center;gap:10px">
-          <span class="rc-icon" style="width:36px;height:36px">${icon('tag', 17)}</span>
-          <div style="flex:1;min-width:0">
-            <div class="rc-title">${esc(s.name)} <span style="font-weight:600;color:#7e86a3;font-size:11px">· ${s.lead_count} leads</span></div>
-            <div class="rc-sub">${s.active ? 'Active' : 'Inactive'} · ${s.sub_sources.length} sub-source${s.sub_sources.length === 1 ? '' : 's'}</div>
-          </div>
-          <button type="button" class="icon-btn" data-edit-source="${s.id}" aria-label="Edit source">${icon('note', 16)}</button>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">
-          ${s.sub_sources.map((ss) => `<span class="pill ${ss.active ? '' : 'grey'}">${esc(ss.name)}${!ss.active ? ' (off)' : ''}</span>`).join('')}
-          <button type="button" class="pill" style="background:#eef1f8;color:#157a6b" data-add-sub="${s.id}">${icon('plus', 11)} Sub-source</button>
-        </div>
-      </div>`
-    )
-    .join('')}</div>`
-
+  const row = (s) => `<button type="button" class="row-card" data-edit-source="${s.id}">
+      ${sourceLogo(s.icon, 36)}
+      <span class="rc-main">
+        <span class="rc-title">${esc(s.name)} ${!s.active ? '<span class="pill grey" style="margin-left:4px;font-size:9.5px">Off</span>' : ''}</span>
+        <span class="rc-sub">${s.lead_count} lead${s.lead_count === 1 ? '' : 's'}${s.system_key ? ' · connected automatically' : ''}</span>
+      </span>
+      <span class="rc-right">${icon('chevronRight', 16)}</span>
+    </button>`
+  const manual = list.filter((s) => s.kind !== 'digital')
+  const digital = list.filter((s) => s.kind === 'digital')
+  body.innerHTML = `<p class="muted-p" style="margin:0 2px 10px">Employees pick one of these when adding a lead manually. Integration sources (Meta, website, bio forms) are set automatically.</p>
+    <div class="form-sec">Manual entry options</div><div class="list-gap">${manual.map(row).join('')}</div>
+    <div class="form-sec" style="margin-top:14px">Digital &amp; integrations</div><div class="list-gap">${digital.map(row).join('')}</div>`
+  state.sourceIcons = data.icons || Object.keys(SOURCE_ICON_LABELS)
   const map = new Map(list.map((s) => [s.id, s]))
   body.querySelectorAll('[data-edit-source]').forEach((el) =>
     el.addEventListener('click', () => openSourceSheet(view, map.get(Number(el.dataset.editSource))))
-  )
-  body.querySelectorAll('[data-add-sub]').forEach((el) =>
-    el.addEventListener('click', () => openSubSourceSheet(view, Number(el.dataset.addSub)))
   )
 }
 
@@ -312,7 +351,8 @@ function openSourceSheet(view, source) {
   openSheet({
     title: isEdit ? 'Edit source' : 'Add source',
     bodyHtml: `<div id="src-err"></div>
-      <div class="field"><label for="src-name">Source name</label><input class="input" id="src-name" type="text" placeholder="e.g. Facebook Ads" value="${esc(source ? source.name : '')}" /></div>
+      <div class="field"><label for="src-name">Source name</label><input class="input" id="src-name" type="text" placeholder="e.g. Channel Partner" value="${esc(source ? source.name : '')}" /></div>
+      <div class="field"><label>Logo</label><div class="icon-pick" id="src-icons">${(state.sourceIcons || Object.keys(SOURCE_ICON_LABELS)).map((k) => `<button type="button" class="icon-opt ${(source ? source.icon : 'other') === k ? 'active' : ''}" data-icon="${k}" title="${esc(SOURCE_ICON_LABELS[k] || k)}">${sourceLogo(k, 30)}<span>${esc(SOURCE_ICON_LABELS[k] || k)}</span></button>`).join('')}</div></div>
       ${isEdit ? `<div class="field"><label>Status</label>
         <label style="display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;color:#2b3152;text-transform:none;letter-spacing:0">
           <span class="switch"><input type="checkbox" id="src-active" ${source.active ? 'checked' : ''} /><span class="sw-track"></span></span>Active
@@ -322,50 +362,27 @@ function openSourceSheet(view, source) {
     onMount(wrap) {
       const errBox = wrap.querySelector('#src-err')
       const saveBtn = wrap.querySelector('#src-save')
+      let iconKey = source ? source.icon : 'other'
+      wrap.querySelector('#src-icons').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-icon]')
+        if (!b) return
+        iconKey = b.dataset.icon
+        wrap.querySelectorAll('.icon-opt').forEach((x) => x.classList.toggle('active', x === b))
+      })
       saveBtn.addEventListener('click', async () => {
         errBox.innerHTML = ''
         const name = wrap.querySelector('#src-name').value.trim()
         if (name.length < 2) { errBox.innerHTML = formErrorHtml('Please enter the source name.'); return }
         saveBtn.disabled = true
         try {
-          if (isEdit) await api('/admin/sources/' + source.id, { method: 'PATCH', body: { name, active: wrap.querySelector('#src-active').checked } })
-          else await api('/admin/sources', { method: 'POST', body: { name } })
+          if (isEdit) await api('/admin/sources/' + source.id, { method: 'PATCH', body: { name, icon: iconKey, active: wrap.querySelector('#src-active').checked } })
+          else await api('/admin/sources', { method: 'POST', body: { name, icon: iconKey } })
           closeSheet()
           toast(isEdit ? 'Source updated' : 'Source created', 'ok')
           await loadMeta(true)
           loadTab(view)
         } catch (err) {
           errBox.innerHTML = formErrorHtml(err.message || 'Could not save source')
-          saveBtn.disabled = false
-        }
-      })
-    }
-  })
-}
-
-function openSubSourceSheet(view, sourceId) {
-  openSheet({
-    title: 'Add sub-source',
-    bodyHtml: `<div id="sub-err"></div>
-      <div class="field"><label for="sub-name">Sub-source name</label><input class="input" id="sub-name" type="text" placeholder="e.g. Lead Form, WhatsApp" /></div>`,
-    footerHtml: `<button type="button" class="btn btn-ghost" data-close>Cancel</button>
-      <button type="button" class="btn btn-primary" id="sub-save">${icon('check', 16)} Create</button>`,
-    onMount(wrap) {
-      const errBox = wrap.querySelector('#sub-err')
-      const saveBtn = wrap.querySelector('#sub-save')
-      saveBtn.addEventListener('click', async () => {
-        errBox.innerHTML = ''
-        const name = wrap.querySelector('#sub-name').value.trim()
-        if (name.length < 2) { errBox.innerHTML = formErrorHtml('Please enter the sub-source name.'); return }
-        saveBtn.disabled = true
-        try {
-          await api('/admin/sub-sources', { method: 'POST', body: { source_id: sourceId, name } })
-          closeSheet()
-          toast('Sub-source created', 'ok')
-          await loadMeta(true)
-          loadTab(view)
-        } catch (err) {
-          errBox.innerHTML = formErrorHtml(err.message || 'Could not save sub-source')
           saveBtn.disabled = false
         }
       })

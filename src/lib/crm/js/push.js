@@ -23,7 +23,7 @@ function urlBase64ToUint8Array(base64String) {
 async function registration() {
   const reg = await navigator.serviceWorker.getRegistration('/')
   if (reg) return reg
-  return navigator.serviceWorker.register('/sw.js?v=4', { scope: '/' })
+  return navigator.serviceWorker.register('/sw.js?v=5', { scope: '/' })
 }
 
 /** Ask for permission (if needed) and register this browser with the server. */

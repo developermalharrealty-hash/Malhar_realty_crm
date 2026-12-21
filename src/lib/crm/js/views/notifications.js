@@ -2,11 +2,11 @@
 // MALHAR REALTY CRM — Notifications screen (+ Chrome notification switch)
 // ===========================================================================
 import { api } from '../api.js'
-import { icon, esc, toast, fmtWhen, emptyState, errorState, skeletonCards } from '../ui.js'
+import { icon, esc, toast, fmtWhen, emptyState, errorState, skeletonCards, soundEnabled, setSoundEnabled, playChime } from '../ui.js'
 import { ctx } from '../context.js'
 import { enablePush, disablePush, isPushActive, pushPermission, pushSupported } from '../push.js'
 
-const TYPE_ICON = { lead_new: 'users', lead_assigned: 'user', meta_lead: 'layers', followup_due: 'clock', system: 'info' }
+const TYPE_ICON = { lead_new: 'users', lead_assigned: 'user', meta_lead: 'layers', form_lead: 'globe', followup_due: 'clock', visit: 'map', booking: 'receipt', system: 'info' }
 
 export function renderNotifications(view) {
   view.innerHTML = `<header class="sub-header">
@@ -16,6 +16,17 @@ export function renderNotifications(view) {
     </header>
     <div class="page">
       <section class="panel" id="push-panel"><div class="sk-card" style="height:60px;margin:0"></div></section>
+      <section class="panel" id="sound-panel">
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="rc-icon">${icon(soundEnabled() ? 'volume' : 'volumeOff', 18)}</span>
+          <div style="flex:1;min-width:0">
+            <div class="rc-title">Notification sound</div>
+            <div class="rc-sub" style="white-space:normal">Chime for new leads, a stronger alert for due follow-ups while the CRM is open.</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" data-sound-test>${icon('volume', 14)} Test</button>
+          <label class="switch" aria-label="Notification sound"><input type="checkbox" id="sound-toggle" ${soundEnabled() ? 'checked' : ''} /><span class="sw-track"></span></label>
+        </div>
+      </section>
       <div id="nt-list">${skeletonCards(4)}</div>
     </div>`
 
@@ -32,6 +43,16 @@ export function renderNotifications(view) {
     } catch (e) {
       toast(e.message, 'err')
     }
+  })
+  view.querySelector('#sound-toggle').addEventListener('change', (e) => {
+    setSoundEnabled(e.target.checked)
+    view.querySelector('#sound-panel .rc-icon').innerHTML = icon(e.target.checked ? 'volume' : 'volumeOff', 18)
+    if (e.target.checked) playChime('lead', true)
+    toast(e.target.checked ? 'Sound on' : 'Sound off', 'ok')
+  })
+  view.querySelector('[data-sound-test]').addEventListener('click', () => {
+    playChime('lead', true)
+    setTimeout(() => playChime('urgent', true), 1100)
   })
   renderPushPanel(view)
   load(view)

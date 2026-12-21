@@ -1,10 +1,11 @@
 // ===========================================================================
-// MALHAR REALTY CRM — Reports view (real DB-driven analytics)
+// MALHAR REALTY CRM — Dashboard (personal for employees, team-wide for admin)
 // ===========================================================================
 import { state, api, buildQuery } from '../api.js'
 import {
-  icon, esc, toast, fmtDate, fmtDateShort, errorState, emptyState, avatarColor, initials
+  icon, esc, errorState, avatarColor, initials, sourceLogo, inr, STATUS_META
 } from '../ui.js'
+import { openLeadsWith } from './leads.js'
 import { ctx } from '../context.js'
 
 const S = {
@@ -15,14 +16,6 @@ const S = {
   requestId: 0
 }
 
-const DONUT_COLORS = {
-  New: '#2f5fe0',
-  Warm: '#e8a13a',
-  Cold: '#5b8def',
-  Win: '#12a150',
-  Lost: '#d72645'
-}
-
 export function renderReports(view) {
   view.innerHTML = `<section id="reports-view" aria-label="Reports">
     <div class="page" style="padding-top:12px">
@@ -30,6 +23,7 @@ export function renderReports(view) {
         <button type="button" data-period="all" class="${S.period === 'all' ? 'active' : ''}">All time</button>
         <button type="button" data-period="30d" class="${S.period === '30d' ? 'active' : ''}">30 days</button>
         <button type="button" data-period="7d" class="${S.period === '7d' ? 'active' : ''}">7 days</button>
+        <button type="button" data-period="month" class="${S.period === 'month' ? 'active' : ''}">Month</button>
         <button type="button" data-period="today" class="${S.period === 'today' ? 'active' : ''}">Today</button>
       </div>
       <div id="reports-slot">${S.loading && !S.summary ? `<div class="sk-card" style="height:140px"></div><div class="sk-card" style="height:160px;margin-top:10px"></div>` : ''}</div>
@@ -73,23 +67,6 @@ async function fetchReports(view, showSkeleton = false) {
 // ---------------------------------------------------------------------------
 // Chart helpers (SVG, no external libs)
 // ---------------------------------------------------------------------------
-function donutGradient(counts) {
-  const total = Object.values(counts).reduce((a, b) => a + b, 0)
-  if (!total) return 'conic-gradient(#e9ecf5 0% 100%)'
-  const order = ['Win', 'Warm', 'Cold', 'New', 'Lost']
-  let acc = 0
-  const stops = []
-  for (const k of order) {
-    const v = counts[k] || 0
-    if (!v) continue
-    const from = (acc / total) * 360
-    acc += v
-    const to = (acc / total) * 360
-    stops.push(`${DONUT_COLORS[k]} ${from.toFixed(2)}deg ${to.toFixed(2)}deg`)
-  }
-  return `conic-gradient(${stops.join(',')})`
-}
-
 function trendChart(trend) {
   if (!trend || trend.length === 0) return ''
   const W = 320
@@ -153,91 +130,108 @@ function trendChart(trend) {
 // ---------------------------------------------------------------------------
 // Body
 // ---------------------------------------------------------------------------
+const BOXES = [
+  { key: 'all', label: 'Total leads', ico: 'users', color: '#157a6b' },
+  { key: 'New', label: 'New', ico: 'star' },
+  { key: 'Hot', label: 'Hot', ico: 'fire' },
+  { key: 'Warm', label: 'Warm', ico: 'trend' },
+  { key: 'Cold', label: 'Cold', ico: 'clock' },
+  { key: 'Ringing', label: 'Ringing', ico: 'bell' },
+  { key: 'Out of Service', label: 'Out of Service', ico: 'phoneOff' },
+  { key: 'visits', label: 'Visit Done', ico: 'map', color: '#0d9488' },
+  { key: 'Not Searching', label: 'Not Searching', ico: 'xCircle' },
+  { key: 'Win', label: 'Won', ico: 'checkCircle' },
+  { key: 'Lost', label: 'Lost', ico: 'alert' },
+  { key: 'untouched', label: 'Action needed', ico: 'lock', color: '#d72645' }
+]
+
 function renderBody(view) {
   const slot = view.querySelector('#reports-slot')
   if (!slot) return
   const s = S.summary
   if (!s) return
-
+  const admin = s.scope === 'team'
   const total = s.total || 0
   const sc = s.status_counts || {}
   const conv = s.conversion_rate || 0
+  const t = s.today || {}
 
-  const legend = ['New', 'Warm', 'Cold', 'Win', 'Lost']
-    .map(
-      (k) => `<div class="dl-row"><i style="background:${DONUT_COLORS[k]}"></i>${k}<b>${sc[k] || 0}</b></div>`
-    )
-    .join('')
+  const boxVal = (k) => (k === 'all' ? total : k === 'visits' ? s.visited_leads || 0 : k === 'untouched' ? s.untouched || 0 : sc[k] || 0)
+  const boxes = BOXES.map((b) => {
+    const color = b.color || (STATUS_META[b.key] ? STATUS_META[b.key].color : '#157a6b')
+    const v = boxVal(b.key)
+    return `<button type="button" class="dash-box" data-box="${esc(b.key)}" style="--bc:${color}">
+      <span class="db-ico">${icon(b.ico, 15)}</span>
+      <span class="db-val">${v}</span>
+      <span class="db-label">${esc(b.label)}</span>
+      ${total && b.key !== 'all' ? `<span class="db-pct">${Math.round((v / total) * 100)}%</span>` : ''}
+    </button>`
+  }).join('')
 
-  const projectMax = Math.max(1, ...(s.by_project || []).map((x) => x.c))
-  const projectsHtml = (s.by_project || []).length
-    ? `<div class="bar-list">${s.by_project
-        .map(
-          (x) => `<div class="bar-row">
-            <div class="br-head"><span class="br-name">${esc(x.name)}</span><span class="br-val">${x.c} · ${total ? Math.round((x.c / total) * 100) : 0}%</span></div>
-            <div class="bar-track"><div class="bar-fill" style="width:${Math.max(4, Math.round((x.c / projectMax) * 100))}%"></div></div>
-          </div>`
-        )
-        .join('')}</div>`
-    : `<p style="margin:0;font-size:12.5px;color:#7e86a3">No project data yet.</p>`
+  const hot = (s.hot_leads || []).length
+    ? `<div class="hot-list">${s.hot_leads.map((l) => `<a class="hot-row" href="#/lead/${l.id}">
+        <span class="hr-avatar" style="background:${esc(avatarColor(l.avatar_color, l.name))}">${esc(initials(l.name))}</span>
+        <span class="hr-main"><b>${esc(l.name)}</b><span>#${esc(l.lead_code)} · ${esc(l.project_name || 'No project')}${admin && l.presales_owner_name ? ' · ' + esc(l.presales_owner_name) : ''}</span></span>
+        ${sourceLogo(l.source_icon || 'other', 22)}
+        <span class="hr-go">${icon('chevronRight', 15)}</span>
+      </a>`).join('')}</div>`
+    : `<p class="muted-p">No hot leads right now. Mark interested customers as Hot (or log a Hot visit) to see them here.</p>`
 
-  const subMax = Math.max(1, ...(s.by_sub_source || []).map((x) => x.c))
-  const subHtml = (s.by_sub_source || []).length
-    ? `<div class="bar-list">${s.by_sub_source
-        .map(
-          (x) => `<div class="bar-row">
-            <div class="br-head"><span class="br-name">${esc(x.name)}</span><span class="br-val">${x.c}</span></div>
-            <div class="bar-track"><div class="bar-fill" style="width:${Math.max(4, Math.round((x.c / subMax) * 100))}%;background:linear-gradient(90deg,#8b5cf6,#a78bfa)"></div></div>
-          </div>`
-        )
-        .join('')}</div>`
-    : `<p style="margin:0;font-size:12.5px;color:#7e86a3">No sub-source data yet.</p>`
+  const barList = (rows, withLogo, color) => {
+    if (!rows.length) return `<p class="muted-p">No data yet.</p>`
+    const max = Math.max(1, ...rows.map((x) => x.c))
+    return `<div class="bar-list">${rows.map((x) => `<div class="bar-row">
+      <div class="br-head"><span class="br-name">${withLogo ? sourceLogo(x.icon || 'other', 16) + ' ' : ''}${esc(x.name)}</span><span class="br-val">${x.c} · ${total ? Math.round((x.c / total) * 100) : 0}%</span></div>
+      <div class="bar-track"><div class="bar-fill" style="width:${Math.max(4, Math.round((x.c / max) * 100))}%${color ? ';background:' + color : ''}"></div></div>
+    </div>`).join('')}</div>`
+  }
+
+  const CH = { manual: ['Manual entry', 'manual'], meta: ['Meta Lead Ads', 'meta'], website: ['Website form', 'website'], instagram_bio: ['Instagram bio', 'instagram'], facebook_bio: ['Facebook bio', 'facebook'] }
+  const channels = (s.by_channel || []).map((x) => ({ name: (CH[x.channel] || [x.channel])[0], icon: (CH[x.channel] || [])[1], c: x.c }))
 
   const empHtml = (s.by_employee || []).length
-    ? s.by_employee
-        .map(
-          (e) => `<div class="emp-row">
-            <div class="emp-avatar" style="background:${esc(avatarColor(null, e.name))}">${esc(initials(e.name))}</div>
-            <div class="emp-main">
-              <div class="emp-name">${esc(e.name)}</div>
-              <div class="emp-sub">${e.total} leads · ${e.won} won · ${e.conversion_rate}% conversion</div>
-            </div>
-            <div class="emp-stats">
-              <div class="emp-stat"><b>${e.warm}</b><span>Warm</span></div>
-              <div class="emp-stat"><b>${e.cold}</b><span>Cold</span></div>
-              <div class="emp-stat"><b>${e.won}</b><span>Won</span></div>
-            </div>
-          </div>`
-        )
-        .join('')
-    : `<p style="margin:0;font-size:12.5px;color:#7e86a3">No employee performance data yet.</p>`
+    ? s.by_employee.map((e) => `<div class="emp-row">
+        <div class="emp-avatar" style="background:${esc(avatarColor(null, e.name))}">${esc(initials(e.name))}</div>
+        <div class="emp-main"><div class="emp-name">${esc(e.name)}</div><div class="emp-sub">${e.total} leads · ${e.visited} visited · ${e.conversion_rate}% won</div></div>
+        <div class="emp-stats">
+          <div class="emp-stat"><b style="color:${STATUS_META.Hot.color}">${e.hot}</b><span>Hot</span></div>
+          <div class="emp-stat"><b>${e.warm}</b><span>Warm</span></div>
+          <div class="emp-stat"><b>${e.won}</b><span>Won</span></div>
+        </div>
+      </div>`).join('')
+    : `<p class="muted-p">No employee data yet.</p>`
 
   const recent = (s.trend || []).slice(-14)
   const trendTotal = recent.reduce((a, b) => a + b.count, 0)
 
   slot.innerHTML = `
-    <div class="hero-stat" style="--pct:${Math.max(0, Math.min(100, Math.round(conv)))}%">
+    <div class="dash-hello">
+      <div><b>${admin ? 'Team dashboard' : 'My Dashboard'}</b><span>${esc(s.period_label)} · ${admin ? 'all employees' : 'your leads only'}</span></div>
+      ${admin ? '' : `<a class="btn btn-soft btn-sm" href="#/my-report">${icon('clipboard', 14)} My Report</a>`}
+    </div>
+
+    <div class="today-strip">
+      <a class="ts-item" href="#/my-report"><b>${t.calls || 0}</b><span>Calls today</span></a>
+      <a class="ts-item" href="#/visits"><b>${t.visits || 0}</b><span>Visits today</span></a>
+      <a class="ts-item" href="#/followups"><b>${t.followups_due || 0}</b><span>Follow-ups today</span></a>
+      <a class="ts-item ${t.overdue ? 'bad' : ''}" href="#/followups"><b>${t.overdue || 0}</b><span>Overdue</span></a>
+    </div>
+
+    <div class="dash-grid">${boxes}</div>
+
+    <div class="panel" style="margin-top:12px">
+      <div class="panel-title">${icon('fire', 14)} Hot leads <span class="panel-extra">${sc.Hot || 0} total</span></div>
+      ${hot}
+    </div>
+
+    ${admin ? `<div class="hero-stat" style="--pct:${Math.max(0, Math.min(100, Math.round(conv)))}%">
       <div class="hs-ring"><span>${conv}%</span></div>
       <div>
         <div class="hs-label">Conversion rate</div>
         <div class="hs-value">${sc.Win || 0} <span style="font-size:14px;font-weight:600;opacity:.8">won</span></div>
-        <div class="hs-sub">${esc(s.period_label)} · ${total} leads · ${s.closed_count || 0} closed</div>
+        <div class="hs-sub">${total} leads · ${inr(s.pipeline_value || 0)} booked value</div>
       </div>
-    </div>
-
-    <div class="stat-grid" style="margin-top:10px">
-      <div class="stat-card"><div class="sc-top"><span class="sc-label">Total leads</span><span class="sc-ico">${icon('users', 15)}</span></div><div class="sc-value">${total}</div><div class="sc-sub">${esc(s.period_label)}</div></div>
-      <div class="stat-card tone-warm"><div class="sc-top"><span class="sc-label">Warm</span><span class="sc-ico">${icon('trend', 15)}</span></div><div class="sc-value">${sc.Warm || 0}</div><div class="sc-sub">${total ? Math.round(((sc.Warm || 0) / total) * 100) : 0}% of leads</div></div>
-      <div class="stat-card tone-cold"><div class="sc-top"><span class="sc-label">Cold</span><span class="sc-ico">${icon('clock', 15)}</span></div><div class="sc-value">${sc.Cold || 0}</div><div class="sc-sub">${total ? Math.round(((sc.Cold || 0) / total) * 100) : 0}% of leads</div></div>
-      <div class="stat-card tone-win"><div class="sc-top"><span class="sc-label">Won</span><span class="sc-ico">${icon('checkCircle', 15)}</span></div><div class="sc-value">${sc.Win || 0}</div><div class="sc-sub">₹${Number(s.pipeline_value || 0).toLocaleString('en-IN')}</div></div>
-    </div>
-
-    <div class="stat-grid" style="margin-top:9px">
-      <div class="stat-card tone-lost"><div class="sc-top"><span class="sc-label">Lost</span><span class="sc-ico">${icon('xCircle', 15)}</span></div><div class="sc-value">${sc.Lost || 0}</div><div class="sc-sub">${total ? Math.round(((sc.Lost || 0) / total) * 100) : 0}% of leads</div></div>
-      <div class="stat-card tone-new"><div class="sc-top"><span class="sc-label">New</span><span class="sc-ico">${icon('star', 15)}</span></div><div class="sc-value">${sc.New || 0}</div><div class="sc-sub">Fresh enquiries</div></div>
-      <div class="stat-card"><div class="sc-top"><span class="sc-label">Closed</span><span class="sc-ico">${icon('check', 15)}</span></div><div class="sc-value">${s.closed_count || 0}</div><div class="sc-sub">Win + Lost</div></div>
-      <div class="stat-card"><div class="sc-top"><span class="sc-label">Conversion</span><span class="sc-ico">${icon('chart', 15)}</span></div><div class="sc-value">${conv}%</div><div class="sc-sub">Won ÷ total</div></div>
-    </div>
+    </div>` : ''}
 
     <div class="panel" style="margin-top:10px">
       <div class="panel-title">${icon('trend', 14)} Lead trend <span class="panel-extra">last 14 days · ${trendTotal} leads</span></div>
@@ -245,30 +239,26 @@ function renderBody(view) {
     </div>
 
     <div class="panel">
-      <div class="panel-title">${icon('chart', 14)} Lead status breakdown</div>
-      <div class="donut-wrap">
-        <div class="donut" style="background:${donutGradient(sc)}">
-          <div class="donut-center"><div><b>${total}</b><span>Total</span></div></div>
-        </div>
-        <div class="donut-legend">${legend}</div>
-      </div>
+      <div class="panel-title">${icon('tag', 14)} Leads by source</div>
+      ${barList(s.by_source || [], true)}
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">${icon('swap', 14)} Came via</div>
+      ${barList(channels, true, 'linear-gradient(90deg,#0d9488,#2dd4bf)')}
     </div>
 
     <div class="panel">
       <div class="panel-title">${icon('building', 14)} Project-wise interest</div>
-      ${projectsHtml}
+      ${barList(s.by_project || [], false)}
     </div>
 
     <div class="panel">
-      <div class="panel-title">${icon('tag', 14)} Sub-source distribution</div>
-      ${subHtml}
-    </div>
-
-    <div class="panel">
-      <div class="panel-title">${icon('users', 14)} Employee-wise performance</div>
+      <div class="panel-title">${icon('users', 14)} ${admin ? 'Employee performance' : 'My performance'}</div>
       ${empHtml}
     </div>
   `
+  slot.querySelectorAll('[data-box]').forEach((b) => b.addEventListener('click', () => openLeadsWith(b.dataset.box)))
 }
 
 // Delegated retry handlers
@@ -277,11 +267,5 @@ document.addEventListener('click', (e) => {
   if (!view) return
   if (e.target.closest('[data-reports-retry]')) {
     fetchReports(view, true)
-  }
-  const sv = document.getElementById('sales-view')
-  if (sv && e.target.closest('[data-sales-retry]')) {
-    // re-trigger via hash change is overkill; click the active period again
-    const active = sv.querySelector('#sales-period .active')
-    if (active) active.click()
   }
 })
