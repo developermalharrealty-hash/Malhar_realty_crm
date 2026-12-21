@@ -6,27 +6,27 @@ export const SEED_PIPELINES = [
   { id: 2, name: 'Sales Pipeline', code: '56', color: '#0f9d55' },
 ]
 
-export const SEED_SOURCES: { id: number; name: string; system_key?: 'meta' }[] = [
-  { id: 1, name: 'Malhar Realty' },
-  { id: 2, name: 'CP' },
-  { id: 3, name: 'Facebook Ads', system_key: 'meta' },
-  { id: 4, name: 'Google Ads' },
-  { id: 5, name: 'Website' },
-  { id: 6, name: 'Walk-in' },
+type SeedSource = { id: number; name: string; system_key?: 'meta' | 'website' | 'instagram_bio' | 'facebook_bio'; kind: 'digital' | 'manual'; icon: string }
+
+/** Digital sources are fed by integrations; manual ones are picked when someone adds a lead by hand. */
+export const SEED_SOURCES: SeedSource[] = [
+  { id: 1, name: 'Manual Entry', kind: 'manual', icon: 'manual' },
+  { id: 2, name: 'Channel Partner', kind: 'manual', icon: 'broker' },
+  { id: 3, name: 'Meta Ads', system_key: 'meta', kind: 'digital', icon: 'meta' },
+  { id: 4, name: 'Google Ads', kind: 'manual', icon: 'google' },
+  { id: 5, name: 'Website', system_key: 'website', kind: 'digital', icon: 'website' },
+  { id: 6, name: 'Walk-in', kind: 'manual', icon: 'walkin' },
+  { id: 7, name: 'Instagram Bio', system_key: 'instagram_bio', kind: 'digital', icon: 'instagram' },
+  { id: 8, name: 'Facebook Bio', system_key: 'facebook_bio', kind: 'digital', icon: 'facebook' },
+  { id: 9, name: 'Phone Call', kind: 'manual', icon: 'phone' },
+  { id: 10, name: 'Referral', kind: 'manual', icon: 'referral' },
+  { id: 11, name: 'WhatsApp', kind: 'manual', icon: 'whatsapp' },
+  { id: 12, name: 'Hoarding / Banner', kind: 'manual', icon: 'hoarding' },
+  { id: 13, name: 'Newspaper', kind: 'manual', icon: 'newspaper' },
 ]
 
-export const SEED_SUB_SOURCES: { id: number; source_id: number; name: string; system_key?: 'meta_lead_form' }[] = [
-  { id: 1, source_id: 1, name: 'Portal Enquiry' },
-  { id: 2, source_id: 1, name: 'Referral' },
-  { id: 3, source_id: 2, name: 'Channel Partner' },
-  { id: 4, source_id: 3, name: 'Lead Form', system_key: 'meta_lead_form' },
-  { id: 5, source_id: 3, name: 'WhatsApp Click' },
-  { id: 6, source_id: 4, name: 'Search Campaign' },
-  { id: 7, source_id: 5, name: 'Website Form' },
-  { id: 8, source_id: 5, name: 'Chat Widget' },
-  { id: 9, source_id: 6, name: 'Site Office' },
-  { id: 10, source_id: 2, name: 'Broker Meet' },
-]
+/** System sources every database must have (added by migration when missing). */
+export const SYSTEM_SOURCES = SEED_SOURCES.filter((s) => s.system_key)
 
 export const SEED_PROJECTS = [
   { id: 1, name: 'Malhar Tiara', location: 'Punawale, Pune' },

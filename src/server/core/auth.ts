@@ -55,9 +55,10 @@ export const ROLE_PERMISSIONS: Record<Role, string[]> = {
     'employees.manage', 'followups.manage', 'leads.assign', 'leads.create', 'leads.edit',
     'leads.reveal_mobile', 'leads.view_all', 'pipelines.manage', 'projects.manage', 'remarks.add',
     'reports.view_all', 'sales.record', 'sources.manage', 'status.update', 'integrations.manage', 'data.export',
+    'bookings.manage', 'privacy.manage',
   ],
-  presales: ['followups.manage', 'leads.create', 'leads.edit', 'leads.reveal_mobile', 'remarks.add', 'status.update'],
-  sales: ['followups.manage', 'leads.reveal_mobile', 'leads.view_all', 'remarks.add', 'sales.record', 'status.update'],
+  presales: ['followups.manage', 'leads.create', 'leads.edit', 'leads.reveal_mobile', 'remarks.add', 'status.update', 'visits.add', 'projects.add'],
+  sales: ['followups.manage', 'leads.reveal_mobile', 'leads.view_all', 'remarks.add', 'status.update', 'visits.add', 'projects.add'],
 }
 
 export function permissionsFor(role: Role): string[] {

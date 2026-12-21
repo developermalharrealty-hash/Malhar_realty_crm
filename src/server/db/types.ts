@@ -13,8 +13,30 @@ export const ROLE_LABELS: Record<Role, string> = {
   sales: 'Sales Employee',
 }
 
-export type LeadStatus = 'New' | 'Warm' | 'Cold' | 'Win' | 'Lost'
-export const LEAD_STATUSES: LeadStatus[] = ['New', 'Warm', 'Cold', 'Win', 'Lost']
+export type LeadStatus = 'New' | 'Hot' | 'Warm' | 'Cold' | 'Ringing' | 'Out of Service' | 'Not Searching' | 'Win' | 'Lost'
+export const LEAD_STATUSES: LeadStatus[] = ['New', 'Hot', 'Warm', 'Cold', 'Ringing', 'Out of Service', 'Not Searching', 'Win', 'Lost']
+/** Statuses that end the sales cycle (pending follow-ups are cancelled). */
+export const CLOSED_STATUSES: LeadStatus[] = ['Win', 'Lost', 'Not Searching']
+/** Closing a lead as one of these requires a reason. */
+export const NOTE_REQUIRED_STATUSES: LeadStatus[] = ['Lost', 'Not Searching']
+
+export type LeadChannel = 'manual' | 'meta' | 'website' | 'instagram_bio' | 'facebook_bio'
+export const CHANNEL_LABELS: Record<LeadChannel, string> = {
+  manual: 'Manual entry',
+  meta: 'Meta Lead Ads',
+  website: 'Website form',
+  instagram_bio: 'Instagram bio form',
+  facebook_bio: 'Facebook bio form',
+}
+
+export const CALL_OUTCOMES = ['Connected', 'Ringing', 'Busy', 'Switched Off', 'Out of Service', 'Wrong Number', 'Call Back Later'] as const
+export type CallOutcome = (typeof CALL_OUTCOMES)[number]
+
+export const VISIT_CATEGORIES = ['Hot Visit', 'Warm Visit', 'Cold Visit', 'Follow-up'] as const
+export type VisitCategory = (typeof VISIT_CATEGORIES)[number]
+
+/** Brand / logo keys the UI knows how to draw for a source. */
+export const SOURCE_ICONS = ['meta', 'facebook', 'instagram', 'website', 'google', 'whatsapp', 'manual', 'walkin', 'phone', 'referral', 'broker', 'hoarding', 'newspaper', 'other'] as const
 
 export interface UserDoc {
   id: number
@@ -26,6 +48,8 @@ export interface UserDoc {
   role: Role
   active: boolean
   pipeline_id: number
+  /** Included in automatic lead distribution (default true for presales). */
+  receives_leads?: boolean
   password_hash: string
   token_version: number
   must_change_password?: boolean
@@ -48,7 +72,11 @@ export interface SourceDoc {
   id: number
   name: string
   active: boolean
-  system_key?: 'meta' | null
+  /** Fixed sources used by integrations. */
+  system_key?: 'meta' | 'website' | 'instagram_bio' | 'facebook_bio' | null
+  /** 'digital' = arrives through an integration; 'manual' = chosen when a person adds a lead. */
+  kind?: 'digital' | 'manual'
+  icon?: string
   created_at: string
 }
 
@@ -102,8 +130,20 @@ export interface LeadDoc {
   property_interest: string
   remarks: string
   pipeline_id: number
-  channel: 'manual' | 'meta'
+  channel: LeadChannel
   meta?: LeadMetaInfo | null
+  /** Extra details captured by website / bio forms. */
+  form_info?: { form: string; page_url?: string | null; message?: string | null; utm?: Record<string, string> | null } | null
+  visit_count?: number
+  last_visit_at?: string | null
+  last_visit_category?: VisitCategory | null
+  last_call_at?: string | null
+  last_call_outcome?: CallOutcome | null
+  /** Last time the owner did something on the lead (call, remark, status, follow-up, visit). */
+  last_action_at?: string | null
+  /** How the presales owner was chosen. */
+  assigned_via?: 'auto' | 'manual' | 'self' | null
+  assigned_at?: string | null
   created_by: number | null
   created_at: string
   updated_at: string
@@ -128,11 +168,73 @@ export interface ActivityDoc {
   lead_id: number
   user_id: number | null
   user_name: string
-  type: 'General' | 'Remark' | 'Followup' | 'Call' | 'Integration'
+  type: 'General' | 'Remark' | 'Followup' | 'Call' | 'Integration' | 'Visit' | 'Booking'
   title: string
   detail: string | null
   meta: string | null
   created_at: string
+}
+
+export interface CallDoc {
+  id: number
+  lead_id: number
+  user_id: number
+  outcome: CallOutcome
+  note: string
+  created_at: string
+}
+
+export interface SiteVisitDoc {
+  id: number
+  lead_id: number
+  visited_at: string
+  project_ids: number[]
+  category: VisitCategory
+  remark: string
+  next_followup_at: string | null
+  created_by: number
+  created_at: string
+}
+
+export interface BookingClient {
+  name: string
+  mobile: string
+  email: string
+  address: string
+  company_name: string
+  gstin: string
+  state: string
+}
+
+export interface BookingDoc {
+  id: number
+  invoice_no: string
+  invoice_date: string // YYYY-MM-DD (IST)
+  lead_id: number | null
+  client: BookingClient
+  project_id: number | null
+  project_name: string
+  unit_no: string
+  configuration: string
+  carpet_area: string
+  agreement_value: number
+  brokerage_percent: number
+  brokerage_amount: number
+  gst_rate: number
+  gst_type: 'intra' | 'inter' // intra = CGST+SGST, inter = IGST
+  taxable_value: number
+  cgst: number
+  sgst: number
+  igst: number
+  total: number
+  amount_received: number
+  balance: number
+  payment_mode: string
+  notes: string
+  status: 'Issued' | 'Paid' | 'Cancelled'
+  created_by: number
+  created_at: string
+  updated_at: string
 }
 
 export interface SaleDoc {
@@ -149,7 +251,7 @@ export interface SaleDoc {
 export interface NotificationDoc {
   id: number
   user_id: number
-  type: 'lead_new' | 'lead_assigned' | 'followup_due' | 'meta_lead' | 'system'
+  type: 'lead_new' | 'lead_assigned' | 'followup_due' | 'meta_lead' | 'form_lead' | 'visit' | 'booking' | 'system'
   title: string
   body: string
   url: string

@@ -7,10 +7,11 @@ import { MongoClient, type Collection, type Db } from 'mongodb'
 import { env } from '../config/env'
 import { hashPassword } from '../core/password'
 import { nowSql } from '../core/time'
-import { SEED_PIPELINES, SEED_PROJECTS, SEED_SOURCES, SEED_SUB_SOURCES } from './catalog-seed'
+import { SEED_PIPELINES, SEED_PROJECTS, SEED_SOURCES } from './catalog-seed'
+import { migrate } from './migrate'
 import type {
-  ActivityDoc, AuditDoc, FollowupDoc, LeadDoc, MetaEventDoc, NotificationDoc, PipelineDoc,
-  ProjectDoc, PushSubscriptionDoc, SaleDoc, SettingDoc, SourceDoc, SubSourceDoc, UserDoc,
+  ActivityDoc, AuditDoc, BookingDoc, CallDoc, FollowupDoc, LeadDoc, MetaEventDoc, NotificationDoc, PipelineDoc,
+  ProjectDoc, PushSubscriptionDoc, SaleDoc, SettingDoc, SiteVisitDoc, SourceDoc, SubSourceDoc, UserDoc,
 } from './types'
 
 interface MongoGlobal {
@@ -73,6 +74,9 @@ export async function cols() {
     followups: db.collection<FollowupDoc>('followups'),
     activities: db.collection<ActivityDoc>('activities'),
     sales: db.collection<SaleDoc>('sales'),
+    calls: db.collection<CallDoc>('calls'),
+    visits: db.collection<SiteVisitDoc>('site_visits'),
+    bookings: db.collection<BookingDoc>('bookings'),
     notifications: db.collection<NotificationDoc>('notifications'),
     pushSubs: db.collection<PushSubscriptionDoc>('push_subscriptions'),
     metaEvents: db.collection<MetaEventDoc>('meta_events'),
@@ -106,6 +110,7 @@ export function clean<T extends Record<string, any>>(doc: T | null): Omit<T, '_i
 async function bootstrap(db: Db) {
   await ensureIndexes(db)
   await ensureCatalog(db)
+  await migrate(db)
   await ensureAdmin(db)
 }
 
@@ -131,14 +136,19 @@ async function ensureIndexes(db: Db) {
       { key: { sales_owner_id: 1, created_at: -1 } },
       { key: { status: 1 } },
       { key: { created_at: -1 } },
+      { key: { presales_owner_id: 1, assigned_via: 1, assigned_at: -1 } },
+      { key: { visit_count: 1 } },
     ]),
+    db.collection('calls').createIndexes([{ key: { id: 1 }, unique: true }, { key: { lead_id: 1, created_at: -1 } }, { key: { user_id: 1, created_at: -1 } }]),
+    db.collection('site_visits').createIndexes([{ key: { id: 1 }, unique: true }, { key: { lead_id: 1, visited_at: -1 } }, { key: { created_by: 1, visited_at: -1 } }, { key: { category: 1, visited_at: -1 } }]),
+    db.collection('bookings').createIndexes([{ key: { id: 1 }, unique: true }, { key: { invoice_no: 1 }, unique: true }, { key: { lead_id: 1 } }, { key: { invoice_date: -1 } }]),
     db.collection('followups').createIndexes([
       { key: { id: 1 }, unique: true },
       { key: { lead_id: 1, due_at: 1 } },
       { key: { assigned_to: 1, status: 1, due_at: 1 } },
       { key: { status: 1, reminded_at: 1, due_at: 1 } },
     ]),
-    db.collection('activities').createIndexes([{ key: { id: 1 }, unique: true }, { key: { lead_id: 1, created_at: -1 } }]),
+    db.collection('activities').createIndexes([{ key: { id: 1 }, unique: true }, { key: { lead_id: 1, created_at: -1 } }, { key: { user_id: 1, created_at: -1 } }]),
     db.collection('sales').createIndexes([{ key: { id: 1 }, unique: true }, { key: { lead_id: 1 } }, { key: { recorded_at: -1 } }]),
     db.collection('notifications').createIndexes([
       { key: { id: 1 }, unique: true },
@@ -157,16 +167,13 @@ async function ensureCatalog(db: Db) {
   if ((await pipelines.estimatedDocumentCount()) === 0) {
     await pipelines.insertMany(SEED_PIPELINES.map((p) => ({ ...p, active: true, created_at: now }))).catch(() => {})
     await db.collection<SourceDoc>('sources').insertMany(
-      SEED_SOURCES.map((s) => ({ id: s.id, name: s.name, active: true, system_key: s.system_key || null, created_at: now }))
-    ).catch(() => {})
-    await db.collection<SubSourceDoc>('sub_sources').insertMany(
-      SEED_SUB_SOURCES.map((s) => ({ ...s, system_key: s.system_key || null, active: true, created_at: now }))
+      SEED_SOURCES.map((s) => ({ id: s.id, name: s.name, active: true, system_key: s.system_key || null, kind: s.kind, icon: s.icon, created_at: now }))
     ).catch(() => {})
     await db.collection<ProjectDoc>('projects').insertMany(SEED_PROJECTS.map((p) => ({ ...p, active: true, created_at: now }))).catch(() => {})
   }
   // Counter floors keep new ids clear of the seeded ones (idempotent).
   const counters = db.collection<{ _id: string; seq: number }>('counters')
-  const floors: Record<string, number> = { pipeline: 10, source: 20, sub_source: 50, project: 20, lead: 25000 }
+  const floors: Record<string, number> = { pipeline: 10, source: 20, project: 20, lead: 25000, invoice: 0 }
   await Promise.all(
     Object.entries(floors).map(([k, v]) => counters.updateOne({ _id: k }, { $max: { seq: v } }, { upsert: true }))
   )
