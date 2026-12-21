@@ -21,7 +21,7 @@ export function renderLogin(view) {
 
   view.innerHTML = `<div class="login-screen">
     <div class="login-top">
-      <div class="login-logo">M</div>
+      <div class="login-logo" role="img" aria-label="Malhar Realty logo">M</div>
       <div class="login-brand">MALHAR REALTY</div>
       <div class="login-tag">Presales Lead Management CRM</div>
     </div>

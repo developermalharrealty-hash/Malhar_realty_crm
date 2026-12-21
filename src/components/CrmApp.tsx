@@ -15,9 +15,9 @@ export default function CrmApp() {
     <>
       <div id="root">
         <div className="boot-splash">
-          <div className="boot-logo">M</div>
+          <div className="boot-logo" role="img" aria-label="Malhar Realty logo">M</div>
           <div className="boot-name">MALHAR REALTY</div>
-          <div className="boot-sub">Presales CRM</div>
+          <div className="boot-sub">CRM</div>
         </div>
       </div>
       <div id="toast-root" aria-live="polite" />
