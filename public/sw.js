@@ -1,25 +1,16 @@
-// MALHAR REALTY CRM — service worker (app-shell cache + network-first API)
-const VERSION = 'malhar-crm-v3'
+// MALHAR REALTY CRM — service worker
+//  • app-shell cache for offline start
+//  • API is always network-only (private CRM data is never cached)
+//  • Chrome push notifications (new leads, assignments, follow-up reminders)
+const VERSION = 'malhar-crm-v4'
 const SHELL_CACHE = `${VERSION}-shell`
 const SHELL_ASSETS = [
   '/',
-  '/static/app.css',
-  '/static/app.js',
-  '/static/js/api.js',
-  '/static/js/ui.js',
-  '/static/js/context.js',
-  '/static/js/views/login.js',
-  '/static/js/views/leads.js',
-  '/static/js/views/leadDetail.js',
-  '/static/js/views/leadForm.js',
-  '/static/js/views/followups.js',
-  '/static/js/views/sales.js',
-  '/static/js/views/reports.js',
-  '/static/js/views/admin.js',
-  '/static/js/views/more.js',
   '/manifest.webmanifest',
   '/static/icons/icon-192.png',
-  '/static/icons/icon-512.png'
+  '/static/icons/icon-512.png',
+  '/static/brand/logo-mark.png',
+  '/static/brand/logo-full.png'
 ]
 
 self.addEventListener('install', (event) => {
@@ -46,13 +37,15 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url)
   if (url.origin !== self.location.origin) return
 
-  // API: network-first, never cache responses (contains private CRM data)
   if (url.pathname.startsWith('/api/')) {
-    event.respondWith(fetch(req).catch(() => new Response(JSON.stringify({ error: 'You are offline. Please check your connection.' }), { status: 503, headers: { 'Content-Type': 'application/json' } })))
+    event.respondWith(
+      fetch(req).catch(
+        () => new Response(JSON.stringify({ error: 'You are offline. Please check your connection.' }), { status: 503, headers: { 'Content-Type': 'application/json' } })
+      )
+    )
     return
   }
 
-  // Navigations: network-first, fall back to cached shell
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
@@ -66,8 +59,7 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Static assets: cache-first with background refresh
-  if (url.pathname.startsWith('/static/') || url.pathname === '/manifest.webmanifest') {
+  if (url.pathname.startsWith('/static/') || url.pathname.startsWith('/_next/static/') || url.pathname === '/manifest.webmanifest') {
     event.respondWith(
       caches.match(req).then((cached) => {
         const network = fetch(req)
@@ -83,4 +75,49 @@ self.addEventListener('fetch', (event) => {
       })
     )
   }
+})
+
+// ---------------------------------------------------------------------------
+// Push notifications
+// ---------------------------------------------------------------------------
+self.addEventListener('push', (event) => {
+  let data = {}
+  try {
+    data = event.data ? event.data.json() : {}
+  } catch (e) {
+    data = { title: 'MALHAR REALTY CRM', body: event.data ? event.data.text() : '' }
+  }
+  const title = data.title || 'MALHAR REALTY CRM'
+  const options = {
+    body: data.body || '',
+    icon: data.icon || '/static/icons/icon-192.png',
+    badge: data.badge || '/static/icons/favicon-32.png',
+    tag: data.tag || undefined,
+    renotify: !!data.tag,
+    requireInteraction: false,
+    data: { url: data.url || '/#/leads' }
+  }
+  event.waitUntil(
+    self.registration.showNotification(title, options).then(() =>
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+        list.forEach((c) => c.postMessage({ type: 'push-received' }))
+      })
+    )
+  )
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const target = new URL((event.notification.data && event.notification.data.url) || '/#/leads', self.location.origin).href
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if (new URL(c.url).origin === self.location.origin && 'focus' in c) {
+          c.postMessage({ type: 'navigate', url: target })
+          return c.focus()
+        }
+      }
+      return self.clients.openWindow(target)
+    })
+  )
 })

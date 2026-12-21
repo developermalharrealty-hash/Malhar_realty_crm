@@ -12,6 +12,8 @@ import { renderSales } from './js/views/sales.js'
 import { renderReports } from './js/views/reports.js'
 import { renderAdmin } from './js/views/admin.js'
 import { renderMore } from './js/views/more.js'
+import { renderNotifications } from './js/views/notifications.js'
+import { syncPushSilently, pushPermission, pushSupported, enablePush, disablePush } from './js/push.js'
 import './js/views/leadForm.js'
 
 const root = () => document.getElementById('root')
@@ -56,6 +58,7 @@ function mainHeaderHtml() {
         <div class="hdr-name">${esc(u.name)}</div>
         <div class="hdr-sub"><span class="hdr-pipe-dot"></span>${esc(pipe.name)} &bull; #${esc(pipe.code)}</div>
       </div>
+      <button class="hdr-btn hdr-bell" type="button" data-action="open-notifications" aria-label="Notifications">${icon('bell', 19)}${ctx.unread ? `<span class="hdr-badge" id="hdr-badge">${ctx.unread > 99 ? '99+' : ctx.unread}</span>` : '<span class="hdr-badge" id="hdr-badge" hidden></span>'}</button>
       <button class="hdr-btn" type="button" data-action="open-pipeline" aria-label="Pipeline settings">${icon('settings', 19)}</button>
       <button class="hdr-btn" type="button" data-action="logout" aria-label="Logout">${icon('logout', 19)}</button>
     </div>
@@ -117,7 +120,8 @@ function openDrawer() {
       <a class="drawer-item" href="#/followups" data-drawer-link><span class="di-ico">${icon('bell', 17)}</span>Follow-ups${ctx.fuCounts.overdue ? `<span class="di-count" style="color:#c11f3e">${ctx.fuCounts.overdue} overdue</span>` : ''}</a>
       <a class="drawer-item" href="#/sales" data-drawer-link><span class="di-ico">${icon('cart', 17)}</span>Sales</a>
       <a class="drawer-item" href="#/reports" data-drawer-link><span class="di-ico">${icon('chart', 17)}</span>Reports</a>
-      <a class="drawer-item" href="#/more" data-drawer-link><span class="di-ico">${icon('info', 17)}</span>About &amp; install</a>
+      <a class="drawer-item" href="#/notifications" data-drawer-link><span class="di-ico">${icon('bell', 17)}</span>Notifications${ctx.unread ? `<span class="di-count">${ctx.unread} new</span>` : ''}</a>
+      <a class="drawer-item" href="#/more" data-drawer-link><span class="di-ico">${icon('info', 17)}</span>Account &amp; install</a>
     </div>
     ${
       admin
@@ -127,6 +131,9 @@ function openDrawer() {
       <a class="drawer-item" href="#/admin/sources" data-drawer-link><span class="di-ico">${icon('layers', 17)}</span>Sources &amp; Sub-sources<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
       <a class="drawer-item" href="#/admin/projects" data-drawer-link><span class="di-ico">${icon('building', 17)}</span>Projects<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
       <a class="drawer-item" href="#/admin/pipelines" data-drawer-link><span class="di-ico">${icon('settings', 17)}</span>Pipelines<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+      <a class="drawer-item" href="#/admin/integrations" data-drawer-link><span class="di-ico">${icon('swap', 17)}</span>Integrations<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+      <a class="drawer-item" href="#/admin/export" data-drawer-link><span class="di-ico">${icon('download', 17)}</span>Export data<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+      <a class="drawer-item" href="#/admin/audit" data-drawer-link><span class="di-ico">${icon('eye', 17)}</span>Audit log<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
     </div>`
         : ''
     }
@@ -175,13 +182,13 @@ function openPipelineSheet() {
   const current = state.pipelineFilter === 'all' ? 'all' : state.pipelineFilter || u.pipeline_id
   const rows = [
     `<button class="pipeline-opt ${current === u.pipeline_id ? 'selected' : ''}" data-pipe="${u.pipeline_id}">
-      <span class="po-dot" style="background:${esc(u.pipeline_color || '#2f3fd8')}"></span>${esc(u.pipeline_name || 'My Pipeline')} <span class="po-meta">#${esc(u.pipeline_code || '')}</span>
+      <span class="po-dot" style="background:${esc(u.pipeline_color || '#157a6b')}"></span>${esc(u.pipeline_name || 'My Pipeline')} <span class="po-meta">#${esc(u.pipeline_code || '')}</span>
     </button>`,
     ...pipelines
       .filter((p) => p.id !== u.pipeline_id)
       .map(
         (p) => `<button class="pipeline-opt ${current === p.id ? 'selected' : ''}" data-pipe="${p.id}">
-          <span class="po-dot" style="background:${esc(p.color || '#2f3fd8')}"></span>${esc(p.name)} <span class="po-meta">#${esc(p.code)}</span>
+          <span class="po-dot" style="background:${esc(p.color || '#157a6b')}"></span>${esc(p.name)} <span class="po-meta">#${esc(p.code)}</span>
         </button>`
       ),
     `<button class="pipeline-opt ${current === 'all' ? 'selected' : ''}" data-pipe="all">
@@ -213,6 +220,11 @@ function openPipelineSheet() {
 
 async function doLogout() {
   try {
+    await disablePush()
+  } catch (e) {
+    /* ignore */
+  }
+  try {
     await api('/auth/logout', { method: 'POST' })
   } catch (e) {
     /* ignore */
@@ -225,6 +237,7 @@ async function doLogout() {
 
 function handleAction(action) {
   if (action === 'open-drawer') openDrawer()
+  else if (action === 'open-notifications') ctx.navigate('/notifications')
   else if (action === 'open-pipeline') openPipelineSheet()
   else if (action === 'logout') {
     confirmSheet({
@@ -286,7 +299,7 @@ function renderRoute() {
     activeNav = 'leads'
     showNav = false
     headerMode = 'none'
-  } else if (seg[0] === 'more') {
+  } else if (seg[0] === 'more' || seg[0] === 'notifications') {
     activeNav = ''
     showNav = false
     headerMode = 'none'
@@ -335,6 +348,9 @@ function renderRoute() {
       case 'more':
         renderMore(view)
         break
+      case 'notifications':
+        renderNotifications(view)
+        break
       default:
         renderLeads(view)
     }
@@ -372,6 +388,75 @@ async function refreshFollowupsBadge() {
 }
 ctx.refreshFollowupsBadge = refreshFollowupsBadge
 
+// Unread notification badge (polled + refreshed on push)
+ctx.unread = 0
+let lastUnread = null
+async function refreshUnread() {
+  if (!state.token) return
+  try {
+    const { unread } = await api('/notifications/unread-count')
+    if (lastUnread !== null && unread > lastUnread && document.visibilityState === 'visible') {
+      toast(`${unread - lastUnread} new notification${unread - lastUnread === 1 ? '' : 's'}`, 'ok')
+      markLeadsDirty()
+    }
+    lastUnread = unread
+    ctx.unread = unread
+    const badge = document.getElementById('hdr-badge')
+    if (badge) {
+      badge.hidden = !unread
+      badge.textContent = unread > 99 ? '99+' : String(unread)
+    }
+  } catch (e) {
+    /* non-fatal */
+  }
+}
+ctx.refreshUnread = refreshUnread
+setInterval(() => {
+  if (document.visibilityState === 'visible') {
+    refreshUnread()
+    refreshFollowupsBadge()
+  }
+}, 45000)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refreshUnread()
+})
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    const d = e.data || {}
+    if (d.type === 'push-received') refreshUnread()
+    if (d.type === 'navigate' && d.url) {
+      const u = new URL(d.url)
+      if (u.hash) location.hash = u.hash
+    }
+  })
+}
+
+/** Ask once per device to turn on Chrome notifications. */
+function maybePromptPush() {
+  if (!pushSupported() || pushPermission() !== 'default' || !window.isSecureContext) return
+  if (localStorage.getItem('mr_push_prompted')) return
+  localStorage.setItem('mr_push_prompted', '1')
+  setTimeout(() => {
+    openSheet({
+      title: 'Turn on notifications?',
+      bodyHtml: `<p style="margin:0 2px 6px;font-size:13px;color:#4a5273;line-height:1.55">Get a Chrome alert the moment a new lead is assigned to you, a Meta lead arrives, or a follow-up is due — even when this tab is closed.</p>`,
+      footerHtml: `<button type="button" class="btn btn-ghost" data-close>Not now</button>
+        <button type="button" class="btn btn-primary" id="push-yes">${icon('bell', 16)} Turn on</button>`,
+      onMount(wrap, close) {
+        wrap.querySelector('#push-yes').addEventListener('click', async () => {
+          try {
+            await enablePush()
+            toast('Notifications turned on', 'ok')
+          } catch (err) {
+            toast(err.message, 'err')
+          }
+          closeSheet()
+        })
+      }
+    })
+  }, 1500)
+}
+
 // ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
@@ -381,7 +466,7 @@ async function boot() {
   // Register service worker (PWA)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js?v=2').catch(() => {})
+      navigator.serviceWorker.register('/sw.js?v=4', { scope: '/' }).catch(() => {})
     })
   }
 
@@ -396,7 +481,8 @@ async function boot() {
     state.user = me.user
     state.permissions = me.permissions || []
     await loadMeta()
-    await refreshFollowupsBadge()
+    await Promise.all([refreshFollowupsBadge(), refreshUnread()])
+    syncPushSilently()
   } catch (e) {
     clearSession()
     renderRoute()
@@ -445,6 +531,10 @@ boot()
 ctx.onLoggedIn = async () => {
   root().innerHTML = shellHtml()
   lastRouteKey = ''
+  lastUnread = null
   renderRoute()
   refreshFollowupsBadge()
+  refreshUnread()
+  syncPushSilently()
+  maybePromptPush()
 }
