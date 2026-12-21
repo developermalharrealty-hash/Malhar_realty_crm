@@ -1,0 +1,586 @@
+// ===========================================================================
+// MALHAR REALTY CRM — Leads (main screen)
+// ===========================================================================
+import { state, api, can, loadMeta, buildQuery, defaultFilters, activeFilterCount } from '../api.js'
+import {
+  icon, esc, toast, initials, openSheet, statusChip, emptyState, errorState,
+  skeletonCards, fmtDate, debounce, avatarColor, STATUS_META
+} from '../ui.js'
+import { ctx } from '../context.js'
+
+const PAGE_SIZE = 15
+
+const S = {
+  filters: defaultFilters(),
+  category: 'all', // 'all' | 'New' | 'Warm' | 'Cold' | 'Win' | 'Lost'
+  items: [],
+  counts: { all: 0, New: 0, Warm: 0, Cold: 0, Win: 0, Lost: 0 },
+  sources: [],
+  total: 0,
+  page: 1,
+  hasMore: false,
+  loading: false,
+  loadingMore: false,
+  error: null,
+  requestId: 0,
+  sourceFilterName: null, // when a source row is tapped
+  initialized: false
+}
+
+let dirty = false
+export function markLeadsDirty() {
+  dirty = true
+}
+
+function currentQuery() {
+  const f = S.filters
+  const statusList = S.category === 'all' ? [] : [S.category]
+  return {
+    search: f.search,
+    status: statusList,
+    source_id: f.source_id,
+    sub_source_id: f.sub_source_id,
+    presales_owner_id: f.presales_owner_id,
+    project_id: f.project_id,
+    lead_code: f.lead_code,
+    date_from: f.date_from,
+    date_to: f.date_to,
+    pipeline_id: ctx.pipelineParam(),
+    page: 1,
+    limit: PAGE_SIZE
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+function leadCardHtml(lead) {
+  const color = avatarColor(lead.avatar_color, lead.name)
+  return `<article class="lead-card" data-lead-id="${lead.id}">
+    <div class="lc-top">
+      <div class="lc-avatar" style="background:${esc(color)}">${esc(initials(lead.name))}</div>
+      <div class="lc-headtext">
+        <h3 class="lc-name">${esc(lead.name)}</h3>
+        <div class="lc-id">Lead #${esc(lead.lead_code)}</div>
+      </div>
+      ${statusChip(lead.status)}
+    </div>
+    <div class="lc-grid">
+      <div class="lc-col">
+        <div class="lc-field">
+          <span class="lc-label">Mobile</span>
+          <span class="lc-value is-mobile">${esc(lead.mobile_masked || '—')}</span>
+        </div>
+        <div class="lc-field">
+          <span class="lc-label">Source</span>
+          <span class="lc-value ${lead.source_name ? '' : 'is-empty'}">${esc(lead.source_name || 'Not set')}</span>
+        </div>
+      </div>
+      <div class="lc-col">
+        <div class="lc-field">
+          <span class="lc-label">Sub Source</span>
+          <span class="lc-value ${lead.sub_source_name ? '' : 'is-empty'}">${esc(lead.sub_source_name || '—')}</span>
+        </div>
+        <div class="lc-field">
+          <span class="lc-label">Presales Owner</span>
+          <span class="lc-value ${lead.presales_owner_name ? '' : 'is-empty'}">${esc(lead.presales_owner_name || 'Unassigned')}</span>
+        </div>
+      </div>
+    </div>
+    ${lead.remarks ? `<div class="lc-preview">${icon('note', 12)}<span>${esc(lead.remarks)}</span></div>` : ''}
+    <div class="lc-bottom">
+      <span class="lc-date">${icon('clock', 12)} ${esc(fmtDate(lead.created_at))}</span>
+      <button class="btn-view" type="button" data-view-lead="${lead.id}">View Lead ${icon('chevronRight', 15, 2.6)}</button>
+    </div>
+  </article>`
+}
+
+function chipsHtml() {
+  const c = S.counts
+  const items = [
+    { key: 'all', label: 'All leads', count: c.all, color: '#2f3fd4' },
+    { key: 'New', label: 'New', count: c.New, color: STATUS_META.New.color },
+    { key: 'Warm', label: 'Warm', count: c.Warm, color: STATUS_META.Warm.color },
+    { key: 'Cold', label: 'Cold', count: c.Cold, color: STATUS_META.Cold.color },
+    { key: 'Win', label: 'Win', count: c.Win, color: STATUS_META.Win.color },
+    { key: 'Lost', label: 'Lost', count: c.Lost, color: STATUS_META.Lost.color }
+  ]
+  return items
+    .map(
+      (it) => `<button type="button" class="chip ${S.category === it.key ? 'active' : ''}" data-chip="${it.key}">
+        ${it.key !== 'all' ? `<span class="chip-dot" style="background:${it.color}"></span>` : ''}
+        ${esc(it.label)}
+        <span class="chip-count">${it.count}</span>
+      </button>`
+    )
+    .join('')
+}
+
+function activeFilterChipsHtml() {
+  const f = S.filters
+  const meta = state.meta || { sources: [], projects: [], employees: [] }
+  const chips = []
+  const add = (key, label) => chips.push(`<span class="af-chip">${esc(label)}<button type="button" data-clear-filter="${key}" aria-label="Remove filter">${icon('x', 12)}</button></span>`)
+  if (f.source_id) add('source_id', 'Source: ' + (meta.sources.find((s) => s.id === f.source_id)?.name || f.source_id))
+  if (f.sub_source_id) add('sub_source_id', 'Sub: ' + (meta.sub_sources.find((s) => s.id === f.sub_source_id)?.name || f.sub_source_id))
+  if (f.presales_owner_id) add('presales_owner_id', 'Owner: ' + (meta.employees.find((e) => e.id === f.presales_owner_id)?.name || f.presales_owner_id))
+  if (f.project_id) add('project_id', 'Project: ' + (meta.projects.find((p) => p.id === f.project_id)?.name || f.project_id))
+  if (f.lead_code) add('lead_code', 'Lead #' + f.lead_code)
+  if (f.date_from || f.date_to) add('date', `Date: ${f.date_from || '…'} → ${f.date_to || '…'}`)
+  return chips.length ? `<div class="active-filters">${chips.join('')}</div>` : ''
+}
+
+function sourcesRowHtml() {
+  const names = S.sources.slice(0, 4).map((s) => s.name)
+  const label = names.length ? names.join(', ') : 'No sources yet'
+  return `<div class="sources-row">
+    <button class="sources-line" type="button" data-action="source-filter">
+      ${icon('tag', 14)}
+      <span>Sources: <span class="src-names">${esc(label)}</span></span>
+    </button>
+    <span class="sources-count">${S.total} lead${S.total === 1 ? '' : 's'}</span>
+  </div>`
+}
+
+function listHtml() {
+  if (S.error) return errorState(S.error)
+  if (S.items.length === 0) {
+    const filtered = S.filters.search || activeFilterCount(S.filters) > 0 || S.category !== 'all'
+    return filtered
+      ? emptyState({
+          iconName: 'search',
+          title: 'No leads found',
+          text: 'Try a different search or clear the filters to see all your leads.',
+          actionLabel: 'Clear filters',
+          actionAttr: 'data-action="clear-all"'
+        })
+      : emptyState({
+          iconName: 'inbox',
+          title: 'No leads yet',
+          text: can('leads.create')
+            ? 'Create your first lead to start tracking enquiries.'
+            : 'Leads assigned to you will appear here.',
+          actionLabel: can('leads.create') ? 'Add New Lead' : '',
+          actionAttr: 'data-action="new-lead"'
+        })
+  }
+  return `<div class="lead-list">${S.items.map(leadCardHtml).join('')}</div>
+    <div class="load-more">
+      ${S.hasMore
+        ? `<button class="btn btn-ghost btn-sm" type="button" data-action="load-more" ${S.loadingMore ? 'disabled' : ''}>
+            ${S.loadingMore ? 'Loading…' : `Load more (${S.total - S.items.length} remaining)`}
+          </button>`
+        : `<span style="font-size:11.5px;color:#9aa1ba">Showing all ${S.items.length} lead${S.items.length === 1 ? '' : 's'}</span>`}
+    </div>`
+}
+
+// ---------------------------------------------------------------------------
+// View entry
+// ---------------------------------------------------------------------------
+export function renderLeads(view) {
+  const wasDirty = dirty && S.initialized
+  if (!S.initialized || dirty) {
+    S.initialized = true
+    dirty = false
+    if (wasDirty) {
+      // Keep the current filters but pull the latest records (e.g. after editing a lead)
+      S.page = 1
+    }
+  }
+
+  view.innerHTML = `<section id="leads-view" aria-label="Leads">
+    <div class="search-row">
+      <div class="search-box">
+        ${icon('search', 17)}
+        <input id="lead-search" type="search" inputmode="search" placeholder="Search customer, mobile, ID..." value="${esc(S.filters.search)}" autocomplete="off" aria-label="Search leads" />
+        <button class="search-clear" type="button" data-action="clear-search" ${S.filters.search ? '' : 'hidden'} aria-label="Clear search">${icon('x', 14)}</button>
+      </div>
+      <button class="filter-btn ${activeFilterCount(S.filters) > 0 ? 'is-active' : ''}" type="button" data-action="open-filter" id="filter-btn">
+        ${icon('filter', 15)} Filter${activeFilterCount(S.filters) > 0 ? `<span class="filter-dot"></span>` : ''}
+      </button>
+    </div>
+    <div class="chips-scroll" id="lead-chips">${chipsHtml()}</div>
+    ${sourcesRowHtml()}
+    <div id="active-filters-slot">${activeFilterChipsHtml()}</div>
+    <div id="lead-list-slot">${S.loading && S.items.length === 0 ? `<div class="lead-list">${skeletonCards(4)}</div>` : listHtml()}</div>
+  </section>
+  ${can('leads.create') ? `<button class="fab" type="button" data-action="new-lead" aria-label="Add new lead">${icon('plus', 18)} Add Lead</button>` : ''}
+  `
+
+  bindLeadsEvents(view)
+
+  if (wasDirty || (!S.loading && S.items.length === 0 && !S.error)) {
+    fetchLeads(view, wasDirty)
+  } else if (S.loading) {
+    // A fetch is in flight (re-render during load) — refresh after it resolves
+  }
+}
+
+function bindLeadsEvents(view) {
+  const searchInput = view.querySelector('#lead-search')
+  if (searchInput) {
+    const doSearch = debounce(() => {
+      S.filters.search = searchInput.value.trim()
+      const clearBtn = view.querySelector('[data-action="clear-search"]')
+      if (clearBtn) clearBtn.hidden = !S.filters.search
+      reload(view)
+    }, 300)
+    searchInput.addEventListener('input', doSearch)
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        S.filters.search = searchInput.value.trim()
+        reload(view)
+        searchInput.blur()
+      }
+    })
+  }
+
+  view.querySelectorAll('[data-chip]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      S.category = btn.dataset.chip
+      const chips = view.querySelector('#lead-chips')
+      if (chips) chips.innerHTML = chipsHtml()
+      bindChips(view)
+      reload(view)
+    })
+  })
+}
+
+function bindChips(view) {
+  view.querySelectorAll('[data-chip]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      S.category = btn.dataset.chip
+      const chips = view.querySelector('#lead-chips')
+      if (chips) chips.innerHTML = chipsHtml()
+      bindChips(view)
+      reload(view)
+    })
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Data loading
+// ---------------------------------------------------------------------------
+async function reload(view) {
+  S.page = 1
+  await fetchLeads(view, true)
+}
+
+async function fetchLeads(view, replace = false) {
+  const reqId = ++S.requestId
+  S.loading = true
+  S.error = null
+
+  if (!state.meta) {
+    await loadMeta().catch(() => {})
+  }
+
+  const slot = view.querySelector('#lead-list-slot')
+  if (replace || S.items.length === 0) {
+    if (slot) slot.innerHTML = `<div class="lead-list">${skeletonCards(4)}</div>`
+  }
+
+  try {
+    const q = currentQuery()
+    if (S.page > 1) q.page = S.page
+    const data = await api('/leads' + buildQuery(q))
+    if (reqId !== S.requestId) return // stale response
+
+    S.items = data.leads || []
+    S.counts = data.counts || S.counts
+    S.sources = data.sources || []
+    S.total = data.total || 0
+    S.hasMore = !!data.has_more
+    S.loading = false
+    S.loadingMore = false
+
+    // Update all dynamic fragments in place (keeps search focus)
+    const chips = view.querySelector('#lead-chips')
+    if (chips) chips.innerHTML = chipsHtml()
+    bindChips(view)
+
+    const srcRow = view.querySelector('.sources-row')
+    if (srcRow) srcRow.outerHTML = sourcesRowHtml()
+    const afSlot = view.querySelector('#active-filters-slot')
+    if (afSlot) afSlot.innerHTML = activeFilterChipsHtml()
+    const fbtn = view.querySelector('#filter-btn')
+    if (fbtn) {
+      fbtn.className = 'filter-btn ' + (activeFilterCount(S.filters) > 0 ? 'is-active' : '')
+      fbtn.innerHTML = `${icon('filter', 15)} Filter${activeFilterCount(S.filters) > 0 ? `<span class="filter-dot"></span>` : ''}`
+    }
+    if (slot) slot.innerHTML = listHtml()
+    decorate(view)
+  } catch (err) {
+    if (reqId !== S.requestId) return
+    S.loading = false
+    S.loadingMore = false
+    S.error = err.message || 'Unable to load leads'
+    if (slot) slot.innerHTML = errorState(S.error)
+    decorate(view)
+  }
+}
+
+async function loadMore(view) {
+  if (S.loadingMore || !S.hasMore) return
+  S.loadingMore = true
+  const slot = view.querySelector('#lead-list-slot')
+  if (slot) {
+    const btn = slot.querySelector('[data-action="load-more"]')
+    if (btn) { btn.disabled = true; btn.textContent = 'Loading…' }
+  }
+  try {
+    S.page += 1
+    const q = currentQuery()
+    q.page = S.page
+    const data = await api('/leads' + buildQuery(q))
+    const seen = new Set(S.items.map((l) => l.id))
+    S.items = S.items.concat((data.leads || []).filter((l) => !seen.has(l.id)))
+    S.hasMore = !!data.has_more
+    S.total = data.total || S.total
+    S.counts = data.counts || S.counts
+    S.loadingMore = false
+    if (slot) slot.innerHTML = listHtml()
+    decorate(view)
+  } catch (err) {
+    S.page -= 1
+    S.loadingMore = false
+    toast(err.message || 'Could not load more leads', 'err')
+    if (slot) slot.innerHTML = listHtml()
+    decorate(view)
+  }
+}
+
+/** Wire list-level delegated handlers after slot HTML replacement */
+function decorate(view) {
+  const slot = view.querySelector('#lead-list-slot')
+  if (!slot) return
+  // card navigation (whole card except inner buttons)
+  slot.querySelectorAll('[data-view-lead]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      location.hash = '#/lead/' + btn.dataset.viewLead
+    })
+  })
+  slot.querySelectorAll('.lead-card').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('button') || e.target.closest('a')) return
+      location.hash = '#/lead/' + card.dataset.leadId
+    })
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Filters panel (sheet)
+// ---------------------------------------------------------------------------
+async function openFilterSheet(view) {
+  if (!state.meta) await loadMeta().catch(() => {})
+  const meta = state.meta || { sources: [], sub_sources: [], employees: [], projects: [] }
+  const f = { ...S.filters, status: [...S.filters.status] }
+  const selectedStatuses = new Set(f.status)
+
+  const statusOptions = ['New', 'Warm', 'Cold', 'Win', 'Lost']
+    .map(
+      (st) => `<button type="button" class="status-opt ${selectedStatuses.has(st) ? 'selected' : ''}" data-fstatus="${st}">
+        <span class="so-radio"></span>
+        <span><span class="so-name">${st}</span><span class="so-hint" style="display:block">${st === 'New' ? 'Fresh enquiry' : st === 'Warm' ? 'Engaged prospect' : st === 'Cold' ? 'Needs nurturing' : st === 'Win' ? 'Converted' : 'Not interested'}</span></span>
+      </button>`
+    )
+    .join('')
+
+  const opt = (list, selected, placeholder, valueKey = 'id', labelKey = 'name') =>
+    `<option value="">${esc(placeholder)}</option>` +
+    list
+      .map((x) => `<option value="${esc(x[valueKey])}" ${String(selected ?? '') === String(x[valueKey]) ? 'selected' : ''}>${esc(x[labelKey])}</option>`)
+      .join('')
+
+  const bodyHtml = `
+    <div class="field">
+      <label>Lead status</label>
+      <div class="status-picker" id="f-status-picker">${statusOptions}</div>
+      <span class="hint">Select one or more. Leave empty for all statuses.</span>
+    </div>
+    <div class="field">
+      <label for="f-source">Lead source</label>
+      <select class="select" id="f-source" name="source_id">${opt(meta.sources, f.source_id, 'All sources')}</select>
+    </div>
+    <div class="field">
+      <label for="f-subsource">Sub-source</label>
+      <select class="select" id="f-subsource" name="sub_source_id">${opt(meta.sub_sources, f.sub_source_id, 'All sub-sources')}</select>
+    </div>
+    <div class="field">
+      <label for="f-owner">Presales owner</label>
+      <select class="select" id="f-owner" name="presales_owner_id">${opt(
+        meta.employees.filter((e) => e.role !== 'sales'),
+        f.presales_owner_id,
+        'All owners'
+      )}</select>
+    </div>
+    <div class="field">
+      <label for="f-project">Project</label>
+      <select class="select" id="f-project" name="project_id">${opt(meta.projects, f.project_id, 'All projects')}</select>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="f-from">Created from</label>
+        <input class="input" id="f-from" name="date_from" type="date" value="${esc(f.date_from || '')}" />
+      </div>
+      <div class="field">
+        <label for="f-to">Created to</label>
+        <input class="input" id="f-to" name="date_to" type="date" value="${esc(f.date_to || '')}" />
+      </div>
+    </div>
+    <div class="field">
+      <label for="f-leadcode">Lead ID</label>
+      <input class="input" id="f-leadcode" name="lead_code" type="text" inputmode="numeric" placeholder="e.g. 24707" value="${esc(f.lead_code || '')}" />
+    </div>`
+
+  openSheet({
+    title: 'Filter leads',
+    bodyHtml,
+    footerHtml: `<button type="button" class="btn btn-ghost" id="filter-reset">Reset</button>
+      <button type="button" class="btn btn-primary" id="filter-apply">${icon('check', 16)} Apply Filters</button>`,
+    onMount(wrap, close) {
+      const picker = wrap.querySelector('#f-status-picker')
+      picker.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-fstatus]')
+        if (!btn) return
+        const st = btn.dataset.fstatus
+        if (selectedStatuses.has(st)) {
+          selectedStatuses.delete(st)
+          btn.classList.remove('selected')
+        } else {
+          selectedStatuses.add(st)
+          btn.classList.add('selected')
+        }
+      })
+      const sourceSel = wrap.querySelector('#f-source')
+      const subSel = wrap.querySelector('#f-subsource')
+      sourceSel.addEventListener('change', () => {
+        const sid = Number(sourceSel.value) || null
+        const subs = sid ? meta.sub_sources.filter((s) => s.source_id === sid) : meta.sub_sources
+        subSel.innerHTML = opt(subs, null, 'All sub-sources')
+      })
+      if (f.source_id) sourceSel.dispatchEvent(new Event('change'))
+      if (f.sub_source_id) subSel.value = String(f.sub_source_id)
+
+      wrap.querySelector('#filter-reset').addEventListener('click', () => {
+        S.filters = defaultFilters()
+        S.category = 'all'
+        close()
+        reloadAndRender(view)
+      })
+      wrap.querySelector('#filter-apply').addEventListener('click', () => {
+        const from = wrap.querySelector('#f-from').value || null
+        const to = wrap.querySelector('#f-to').value || null
+        if (from && to && from > to) {
+          toast('“Created from” must be before “Created to”.', 'err')
+          return
+        }
+        S.filters = {
+          ...S.filters,
+          status: Array.from(selectedStatuses),
+          source_id: Number(sourceSel.value) || null,
+          sub_source_id: Number(subSel.value) || null,
+          presales_owner_id: Number(wrap.querySelector('#f-owner').value) || null,
+          project_id: Number(wrap.querySelector('#f-project').value) || null,
+          date_from: from,
+          date_to: to,
+          lead_code: wrap.querySelector('#f-leadcode').value.trim().replace(/^#/, '') || null
+        }
+        // If a single status was chosen in the panel, sync the chip highlight
+        if (S.filters.status.length === 1) S.category = S.filters.status[0]
+        else if (S.filters.status.length === 0 && S.category !== 'all') S.category = 'all'
+        close()
+        reloadAndRender(view)
+      })
+    }
+  })
+}
+
+function reloadAndRender(view) {
+  // Re-render the static parts (chips filter etc.) then reload data
+  const searchInput = view.querySelector('#lead-search')
+  if (searchInput) searchInput.value = S.filters.search
+  const clearBtn = view.querySelector('[data-action="clear-search"]')
+  if (clearBtn) clearBtn.hidden = !S.filters.search
+  reload(view)
+}
+
+function openSourceSheet(view) {
+  const sources = S.sources.length ? S.sources : ((state.meta && state.meta.sources) || []).map((s) => ({ ...s, count: null }))
+  const rows = sources
+    .map(
+      (s) => `<button type="button" class="pipeline-opt ${S.filters.source_id === s.id ? 'selected' : ''}" data-src="${s.id}">
+        <span class="po-dot" style="background:#4c5ad9"></span>${esc(s.name)}
+        <span class="po-meta">${s.count !== null && s.count !== undefined ? s.count + ' leads' : ''}</span>
+      </button>`
+    )
+    .join('')
+  openSheet({
+    title: 'Filter by source',
+    bodyHtml: `<p style="margin:0 2px 12px;font-size:12.5px;color:#7e86a3">Choose a source to narrow down the lead list.</p>
+      <div class="pipeline-list">
+        <button type="button" class="pipeline-opt ${!S.filters.source_id ? 'selected' : ''}" data-src=""><span class="po-dot" style="background:#5b6488"></span>All sources</button>
+        ${rows}
+      </div>`,
+    onMount(wrap, close) {
+      wrap.querySelectorAll('[data-src]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          S.filters.source_id = btn.dataset.src ? Number(btn.dataset.src) : null
+          S.filters.sub_source_id = null
+          close()
+          reloadAndRender(view)
+        })
+      })
+    }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Global click delegation for leads screen actions
+// ---------------------------------------------------------------------------
+document.addEventListener('click', (e) => {
+  const view = document.getElementById('leads-view')
+  if (!view) return
+
+  const clearFilter = e.target.closest('[data-clear-filter]')
+  if (clearFilter) {
+    const key = clearFilter.dataset.clearFilter
+    if (key === 'date') { S.filters.date_from = null; S.filters.date_to = null }
+    else if (key === 'source_id') { S.filters.source_id = null; S.filters.sub_source_id = null }
+    else S.filters[key] = null
+    clearFilter.closest('.af-chip').remove()
+    reload(view)
+    return
+  }
+
+  const btn = e.target.closest('[data-action]')
+  if (!btn) return
+  // only handle actions inside the leads screen (FAB is a sibling of #leads-view)
+  if (btn.classList.contains('fab') && !view.parentElement.contains(btn)) return
+  if (btn.closest('#header-slot')) return
+  const action = btn.dataset.action
+
+  if (action === 'clear-search') {
+    S.filters.search = ''
+    const input = view.querySelector('#lead-search')
+    if (input) { input.value = ''; input.blur() }
+    btn.hidden = true
+    reload(view)
+  } else if (action === 'open-filter') {
+    openFilterSheet(view)
+  } else if (action === 'source-filter') {
+    openSourceSheet(view)
+  } else if (action === 'load-more') {
+    loadMore(view)
+  } else if (action === 'clear-all') {
+    S.filters = defaultFilters()
+    S.category = 'all'
+    const input = view.querySelector('#lead-search')
+    if (input) input.value = ''
+    reloadAndRender(view)
+  } else if (action === 'new-lead') {
+    ctx.openNewLead && ctx.openNewLead(view)
+  }
+})
