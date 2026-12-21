@@ -17,12 +17,13 @@ export function renderMore(view) {
 
   view.innerHTML = `<header class="sub-header">
       <button class="back-btn" type="button" data-more-back aria-label="Back">${icon('chevronLeft', 20)}</button>
-      <div class="sub-title"><h2>About &amp; install</h2><p>MALHAR REALTY · Presales CRM</p></div>
+      <div class="sub-title"><h2>About &amp; install</h2><p>MALHAR REALTY CRM</p></div>
     </header>
     <div class="page">
+      <img class="about-logo" src="/static/brand/logo-full.png" alt="Malhar Realty – Let Us Guide You Home" />
       <section class="lead-hero">
         <div class="lh-top">
-          <div class="lh-avatar" style="font-size:20px">M</div>
+          <div class="lh-avatar" style="background:#fff"><img src="/static/brand/logo-mark.png" alt="" style="width:70%;height:70%;object-fit:contain" /></div>
           <div style="min-width:0;flex:1">
             <h1 style="font-size:17px;letter-spacing:.06em">MALHAR REALTY</h1>
             <div class="lh-id">Presales Lead Management CRM · v1.0</div>

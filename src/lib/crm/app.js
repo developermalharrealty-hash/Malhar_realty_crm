@@ -51,6 +51,7 @@ function mainHeaderHtml() {
   return `<header class="app-header" id="app-header">
     <div class="header-inner">
       <button class="hdr-btn hdr-menu" type="button" data-action="open-drawer" aria-label="Open menu">${icon('menu', 20)}</button>
+      <div class="hdr-logo"><img src="/static/brand/logo-mark.png" alt="Malhar Realty" /></div>
       <div class="hdr-title">
         <div class="hdr-name">${esc(u.name)}</div>
         <div class="hdr-sub"><span class="hdr-pipe-dot"></span>${esc(pipe.name)} &bull; #${esc(pipe.code)}</div>
@@ -105,6 +106,7 @@ function openDrawer() {
   wrap.className = 'drawer-backdrop'
   wrap.innerHTML = `<aside class="drawer" role="dialog" aria-label="Menu">
     <div class="drawer-head">
+      <div class="drawer-brand"><img src="/static/brand/logo-full.png" alt="Malhar Realty" /></div>
       <div class="dh-avatar">${esc(initials(u.name))}</div>
       <div class="dh-name">${esc(u.name)}</div>
       <div class="dh-role">${esc(roleLabel(u.role))}${u.email ? ' · ' + esc(u.email) : ''}</div>
@@ -133,7 +135,7 @@ function openDrawer() {
       <button class="drawer-item" type="button" data-action="open-pipeline"><span class="di-ico">${icon('swap', 17)}</span>Pipeline: ${esc(ctx.activePipeline().name)}</button>
       <button class="drawer-item" type="button" data-action="logout"><span class="di-ico">${icon('logout', 17)}</span>Logout</button>
     </div>
-    <div class="drawer-foot" style="font-size:10.5px;color:#9aa1ba">MALHAR REALTY · Presales CRM</div>
+    <div class="drawer-foot" style="font-size:10.5px;color:#9aa1ba">MALHAR REALTY CRM · Let Us Guide You Home</div>
   </aside>`
 
   wrap.addEventListener('click', (e) => {
@@ -227,7 +229,7 @@ function handleAction(action) {
   else if (action === 'logout') {
     confirmSheet({
       title: 'Logout',
-      message: 'Are you sure you want to logout of Malhar Realty CRM?',
+      message: 'Are you sure you want to logout of MALHAR REALTY CRM?',
       confirmLabel: 'Logout',
       danger: true,
       onConfirm: doLogout
