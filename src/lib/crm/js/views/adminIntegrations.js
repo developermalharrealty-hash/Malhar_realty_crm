@@ -1,0 +1,251 @@
+// ===========================================================================
+// MALHAR REALTY CRM — Admin › Integrations (Meta Lead Ads)
+// ===========================================================================
+import { state, api } from '../api.js'
+import { icon, esc, toast, fmtWhen, errorState, formErrorHtml, confirmSheet } from '../ui.js'
+
+let S = null
+
+export async function loadIntegrations(view, body) {
+  body.innerHTML = `<div class="sk-card" style="height:120px"></div><div class="sk-card" style="height:260px"></div>`
+  try {
+    S = await api('/admin/integrations/meta')
+    draw(view, body)
+  } catch (e) {
+    body.innerHTML = errorState(e.message || 'Unable to load integrations')
+    body.querySelector('[data-retry]')?.addEventListener('click', () => loadIntegrations(view, body))
+  }
+}
+
+function statusBadge() {
+  if (S.connected) return `<span class="int-badge ok">${icon('checkCircle', 13)} Connected</span>`
+  if (S.configured && S.status && S.status.ok === false) return `<span class="int-badge err">${icon('alert', 13)} Connection error</span>`
+  if (S.configured && !S.enabled) return `<span class="int-badge off">Disconnected</span>`
+  return `<span class="int-badge off">Not connected</span>`
+}
+
+function copyBtn(value, label) {
+  return `<button type="button" class="btn btn-ghost btn-sm" data-copy="${esc(value)}">${icon('note', 13)} Copy ${esc(label)}</button>`
+}
+
+function draw(view, body) {
+  const pipelines = (state.meta && state.meta.pipelines) || []
+  const projects = ((state.meta && state.meta.projects) || []).filter((p) => p.active !== 0)
+  const st = S.status || {}
+  const events = S.events || []
+
+  body.innerHTML = `
+    <section class="panel int-card">
+      <div class="int-head">
+        <span class="int-logo" aria-hidden="true">f</span>
+        <div style="flex:1;min-width:0">
+          <div class="rc-title" style="font-size:15px">Meta Lead Ads</div>
+          <div class="rc-sub">Facebook &amp; Instagram lead forms → CRM leads instantly</div>
+        </div>
+        ${statusBadge()}
+      </div>
+      ${st.error && !S.connected ? `<div class="form-error" style="margin-top:10px">${icon('alert', 16)}<span>${esc(st.error)}</span></div>` : ''}
+      <div class="info-grid" style="margin-top:12px">
+        <div class="info-cell"><div class="info-label">Facebook Page</div><div class="info-value">${esc(S.page_name || '—')}${S.page_id ? `<div style="font-size:10.5px;color:#9aa1ba">${esc(S.page_id)}</div>` : ''}</div></div>
+        <div class="info-cell"><div class="info-label">Webhook</div><div class="info-value">${st.webhook_subscribed ? '<span style="color:#0a8a52">Subscribed</span>' : S.configured ? '<span style="color:#c11f3e">Not subscribed</span>' : '—'}</div></div>
+        <div class="info-cell"><div class="info-label">Last Meta lead</div><div class="info-value">${S.last_lead_at ? esc(fmtWhen(S.last_lead_at)) : '—'}</div></div>
+        <div class="info-cell"><div class="info-label">Last sync</div><div class="info-value">${S.last_sync_at ? esc(fmtWhen(S.last_sync_at)) : '—'}</div></div>
+        <div class="info-cell"><div class="info-label">Lead forms</div><div class="info-value">${st.forms_count ?? (S.forms || []).length ?? '—'}</div></div>
+        <div class="info-cell"><div class="info-label">Last 24 hours</div><div class="info-value">${S.stats_24h.created} imported${S.stats_24h.errors ? ` · <span style="color:#c11f3e">${S.stats_24h.errors} errors</span>` : ''}</div></div>
+      </div>
+      ${S.configured ? `<div class="int-actions">
+        <button type="button" class="btn btn-ghost btn-sm" data-act="test">${icon('refresh', 14)} Test connection</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-act="sync">${icon('download', 14)} Sync last 48h</button>
+        ${!st.webhook_subscribed ? `<button type="button" class="btn btn-ghost btn-sm" data-act="subscribe">${icon('bell', 14)} Subscribe webhook</button>` : ''}
+        <button type="button" class="btn btn-ghost btn-sm" data-act="disconnect" style="color:#c11f3e">${icon('x', 14)} Disconnect</button>
+      </div>` : ''}
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">${icon('settings', 14)} ${S.configured ? 'Connection settings' : 'Connect Meta'}</div>
+      <div id="meta-err"></div>
+      <div class="field">
+        <label for="meta-token">Meta access token (API key)</label>
+        <input class="input" id="meta-token" type="password" autocomplete="off" spellcheck="false" placeholder="${S.access_token_masked ? esc(S.access_token_masked) + ' — paste a new token to replace' : 'Paste Page or User access token'}" />
+        <p class="field-hint">Needs <b>leads_retrieval</b>, <b>pages_manage_metadata</b>, <b>pages_show_list</b> and <b>pages_read_engagement</b>. Use a long-lived token (System User token recommended).</p>
+      </div>
+      <div class="field">
+        <label for="meta-page">Facebook Page ID</label>
+        <input class="input" id="meta-page" type="text" inputmode="numeric" placeholder="e.g. 104523678912345" value="${esc(S.page_id || '')}" />
+        <p class="field-hint">Optional for Page tokens — detected automatically.</p>
+      </div>
+      <div class="field">
+        <label for="meta-secret">App Secret (recommended)</label>
+        <input class="input" id="meta-secret" type="password" autocomplete="off" placeholder="${S.app_secret_set ? '•••••••• saved — paste to replace' : 'From Meta App → Settings → Basic'}" />
+        <p class="field-hint">Used to verify that webhook calls really come from Meta.</p>
+      </div>
+      <div class="field-row">
+        <div class="field"><label for="meta-pipeline">Put new leads in</label>
+          <select class="select" id="meta-pipeline">
+            <option value="">First active pipeline</option>
+            ${pipelines.map((p) => `<option value="${p.id}" ${S.default_pipeline_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field"><label for="meta-project">Default project</label>
+          <select class="select" id="meta-project">
+            <option value="">None</option>
+            ${projects.map((p) => `<option value="${p.id}" ${S.default_project_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label style="display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;color:#2b3152;text-transform:none;letter-spacing:0">
+          <span class="switch"><input type="checkbox" id="meta-auto" ${S.auto_assign !== false ? 'checked' : ''} /><span class="sw-track"></span></span>
+          Auto-assign to presales team (round-robin)
+        </label>
+      </div>
+      <button type="button" class="btn btn-primary btn-block" id="meta-save">${icon('check', 16)} ${S.configured ? 'Save settings' : 'Save &amp; connect'}</button>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">${icon('info', 14)} Webhook setup (one time, in Meta Developers)</div>
+      <ol class="int-steps">
+        <li>Open <b>developers.facebook.com</b> → your App → <b>Webhooks</b> → choose <b>Page</b>.</li>
+        <li>Click <b>Subscribe to this object</b> and paste the Callback URL and Verify token below.</li>
+        <li>Subscribe to the <b>leadgen</b> field. Then press <b>Subscribe webhook</b> above.</li>
+      </ol>
+      <div class="field"><label>Callback URL</label><div class="int-copy"><code>${esc(S.webhook_url)}</code>${copyBtn(S.webhook_url, 'URL')}</div></div>
+      <div class="field"><label>Verify token</label><div class="int-copy"><code>${esc(S.verify_token)}</code>${copyBtn(S.verify_token, 'token')}</div></div>
+      ${S.webhook_url.startsWith('http://') ? `<p class="field-hint" style="color:#b45309">${icon('alert', 12)} Meta requires an <b>https://</b> URL. Set APP_URL to your live domain on the server.</p>` : ''}
+    </section>
+
+    ${(S.forms || []).length ? `<section class="panel">
+      <div class="panel-title">${icon('building', 14)} Lead form → project</div>
+      <p class="field-hint" style="margin:0 0 10px">Leads from each form are tagged with the chosen project.</p>
+      ${(S.forms || []).map((f) => `<div class="field">
+          <label>${esc(f.name)} <span style="font-weight:600;color:#9aa1ba;text-transform:none">· ${esc(f.status || '')}</span></label>
+          <select class="select" data-form="${esc(f.id)}">
+            <option value="">Use default project</option>
+            ${projects.map((p) => `<option value="${p.id}" ${(S.form_projects || {})[f.id] === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+          </select>
+        </div>`).join('')}
+      <button type="button" class="btn btn-ghost btn-block" id="forms-save">${icon('check', 15)} Save form mapping</button>
+    </section>` : ''}
+
+    <section class="panel">
+      <div class="panel-title">${icon('clock', 14)} Recent Meta activity</div>
+      ${events.length ? `<div class="int-events">${events.map((e) => `<div class="int-event">
+          <span class="int-ev-dot ${e.status}"></span>
+          <div style="flex:1;min-width:0">
+            <div class="rc-title" style="font-size:12.5px">${esc(e.status === 'created' ? 'Lead imported' : e.status === 'duplicate' ? 'Already in CRM' : e.status === 'ignored' ? 'Ignored (not connected)' : 'Import failed')} <span style="font-weight:600;color:#9aa1ba">· ${esc(e.kind)}</span></div>
+            <div class="rc-sub" style="white-space:normal">${e.error ? esc(e.error) : e.leadgen_id ? 'Meta lead ' + esc(e.leadgen_id) : ''}</div>
+          </div>
+          <div style="text-align:right">
+            <div class="rc-sub" style="font-size:10.5px">${esc(fmtWhen(e.received_at))}</div>
+            ${e.lead_id ? `<a href="#/lead/${e.lead_id}" style="font-size:11.5px;font-weight:700;color:var(--brand)">Open</a>` : ''}
+          </div>
+        </div>`).join('')}</div>` : '<p class="field-hint" style="margin:0">No Meta events yet.</p>'}
+    </section>`
+
+  bind(view, body)
+}
+
+function bind(view, body) {
+  body.querySelectorAll('[data-copy]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy)
+        toast('Copied', 'ok')
+      } catch (e) {
+        toast('Copy failed — select and copy manually', 'err')
+      }
+    })
+  )
+
+  const save = body.querySelector('#meta-save')
+  save.addEventListener('click', async () => {
+    const err = body.querySelector('#meta-err')
+    err.innerHTML = ''
+    const token = body.querySelector('#meta-token').value.trim()
+    const pageId = body.querySelector('#meta-page').value.trim()
+    const secret = body.querySelector('#meta-secret').value.trim()
+    if (!S.configured && !token) {
+      err.innerHTML = formErrorHtml('Paste your Meta access token.')
+      return
+    }
+    if (pageId && !/^\d{5,25}$/.test(pageId)) {
+      err.innerHTML = formErrorHtml('Page ID must contain only numbers.')
+      return
+    }
+    const payload = {
+      default_pipeline_id: Number(body.querySelector('#meta-pipeline').value) || null,
+      default_project_id: Number(body.querySelector('#meta-project').value) || null,
+      auto_assign: body.querySelector('#meta-auto').checked
+    }
+    if (token) payload.access_token = token
+    if (pageId !== (S.page_id || '')) payload.page_id = pageId || null
+    if (secret) payload.app_secret = secret
+    save.disabled = true
+    save.innerHTML = '<span class="spinner"></span> Connecting to Meta…'
+    try {
+      S = await api('/admin/integrations/meta', { method: 'POST', body: payload })
+      toast(S.connected ? 'Meta connected' : 'Settings saved', S.connected ? 'ok' : '')
+      draw(view, body)
+    } catch (e) {
+      err.innerHTML = formErrorHtml(e.message || 'Could not connect to Meta')
+      save.disabled = false
+      save.innerHTML = `${icon('check', 16)} ${S.configured ? 'Save settings' : 'Save &amp; connect'}`
+    }
+  })
+
+  body.querySelectorAll('[data-act]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const act = b.dataset.act
+      if (act === 'disconnect') {
+        confirmSheet({
+          title: 'Disconnect Meta?',
+          message: 'New Facebook/Instagram leads will stop arriving in the CRM until you connect again. Existing leads are kept.',
+          confirmLabel: 'Disconnect',
+          danger: true,
+          onConfirm: async () => {
+            S = await api('/admin/integrations/meta/disconnect', { method: 'POST' })
+            toast('Meta disconnected', 'ok')
+            draw(view, body)
+          }
+        })
+        return
+      }
+      const original = b.innerHTML
+      b.disabled = true
+      b.innerHTML = '<span class="spinner"></span> Working…'
+      try {
+        if (act === 'test') {
+          S = await api('/admin/integrations/meta/test', { method: 'POST' })
+          toast(S.connected ? 'Connection OK' : 'Connection problem — see details', S.connected ? 'ok' : 'err')
+        } else if (act === 'subscribe') {
+          S = await api('/admin/integrations/meta/subscribe', { method: 'POST' })
+          toast('Page subscribed to lead webhooks', 'ok')
+        } else if (act === 'sync') {
+          const res = await api('/admin/integrations/meta/sync', { method: 'POST', body: { hours: 48 } })
+          S = res.settings
+          const r = res.result
+          toast(`Sync done: ${r.created} new, ${r.duplicate} already in CRM${r.errors ? `, ${r.errors} errors` : ''}`, r.errors ? 'err' : 'ok')
+        }
+        draw(view, body)
+      } catch (e) {
+        toast(e.message || 'Request failed', 'err')
+        b.disabled = false
+        b.innerHTML = original
+      }
+    })
+  )
+
+  body.querySelector('#forms-save')?.addEventListener('click', async () => {
+    const map = {}
+    body.querySelectorAll('[data-form]').forEach((sel) => {
+      map[sel.dataset.form] = Number(sel.value) || null
+    })
+    try {
+      S = await api('/admin/integrations/meta/forms', { method: 'POST', body: { form_projects: map } })
+      toast('Form mapping saved', 'ok')
+      draw(view, body)
+    } catch (e) {
+      toast(e.message, 'err')
+    }
+  })
+}

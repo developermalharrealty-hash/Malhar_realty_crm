@@ -4,9 +4,11 @@
 import { state, api, loadMeta, isAdmin } from '../api.js'
 import {
   icon, esc, toast, openSheet, closeSheet, confirmSheet, emptyState, errorState,
-  formErrorHtml, clearFormErrors, setFieldError, avatarColor, initials
+  formErrorHtml, clearFormErrors, setFieldError, avatarColor, initials, fmtWhen, fmtDate
 } from '../ui.js'
 import { ctx } from '../context.js'
+import { loadIntegrations } from './adminIntegrations.js'
+import { loadExport } from './adminExport.js'
 
 let currentTab = 'employees'
 
@@ -37,14 +39,18 @@ export function renderAdmin(view, tab) {
     employees: { title: 'Employees', sub: 'Team members & roles' },
     sources: { title: 'Lead Sources', sub: 'Sources & sub-sources' },
     projects: { title: 'Projects', sub: 'Property projects' },
-    pipelines: { title: 'Pipelines', sub: 'Sales pipelines' }
+    pipelines: { title: 'Pipelines', sub: 'Sales pipelines' },
+    integrations: { title: 'Integrations', sub: 'Meta Lead Ads connection' },
+    export: { title: 'Export data', sub: 'Download CRM data by date' },
+    audit: { title: 'Audit log', sub: 'Security & admin activity' }
   }
+  const noAdd = ['integrations', 'export', 'audit'].includes(currentTab)
   const t = titles[currentTab] || titles.employees
 
   view.innerHTML = `<header class="sub-header">
       <button class="back-btn" type="button" data-admin-back aria-label="Back">${icon('chevronLeft', 20)}</button>
       <div class="sub-title"><h2>${esc(t.title)}</h2><p>${esc(t.sub)}</p></div>
-      <button class="back-btn" type="button" data-admin-add aria-label="Add">${icon('plus', 19)}</button>
+      ${noAdd ? '' : `<button class="back-btn" type="button" data-admin-add aria-label="Add">${icon('plus', 19)}</button>`}
     </header>
     <div class="page" id="admin-body">
       <div class="sk-card" style="height:70px"></div>
@@ -52,7 +58,7 @@ export function renderAdmin(view, tab) {
     </div>`
 
   bindBack(view)
-  view.querySelector('[data-admin-add]').addEventListener('click', () => openAddSheet(view))
+  view.querySelector('[data-admin-add]')?.addEventListener('click', () => openAddSheet(view))
   loadTab(view)
 }
 
@@ -73,6 +79,9 @@ async function loadTab(view) {
     else if (currentTab === 'sources') await loadSources(view, body)
     else if (currentTab === 'projects') await loadProjects(view, body)
     else if (currentTab === 'pipelines') await loadPipelines(view, body)
+    else if (currentTab === 'integrations') await loadIntegrations(view, body)
+    else if (currentTab === 'export') loadExport(view, body)
+    else if (currentTab === 'audit') await loadAudit(view, body)
   } catch (err) {
     body.innerHTML = errorState(err.message || 'Unable to load data')
   }
@@ -86,7 +95,6 @@ async function loadEmployees(view, body) {
   const list = data.employees || []
   if (!list.length) {
     body.innerHTML = `<div class="panel">${emptyState({ iconName: 'users', title: 'No employees yet', text: 'Add your first team member.', actionLabel: 'Add employee', actionAttr: 'data-admin-add' })}</div>`
-    view.querySelector('[data-admin-add]').addEventListener('click', () => openAddSheet(view))
     body.querySelector('[data-admin-add]')?.addEventListener('click', () => openAddSheet(view))
     return
   }
@@ -96,7 +104,8 @@ async function loadEmployees(view, body) {
         <span class="rc-icon" style="background:${esc(avatarColor(null, e.name))}20;color:${esc(avatarColor(null, e.name))}">${esc(initials(e.name))}</span>
         <span class="rc-main">
           <span class="rc-title">${esc(e.name)} ${!e.active ? '<span class="pill grey" style="margin-left:4px;font-size:9.5px">Inactive</span>' : ''}</span>
-          <span class="rc-sub">${esc(ROLE_LABEL[e.role] || e.role)} · @${esc(e.username)} · ${e.presales_leads + e.sales_leads} leads</span>
+          <span class="rc-sub">${esc(ROLE_LABEL[e.role] || e.role)} · ${esc(e.username)} · ${e.presales_leads + e.sales_leads} leads</span>
+          <span class="rc-sub" style="font-size:10.5px">${e.last_login_at ? 'Last login ' + esc(fmtWhen(e.last_login_at)) : 'Never logged in'}${e.pipeline_name ? ' · ' + esc(e.pipeline_name) : ''}</span>
         </span>
         <span class="rc-right">${icon('chevronRight', 16)}</span>
       </button>`
@@ -126,7 +135,7 @@ function openEmployeeSheet(view, emp) {
     title: isEdit ? 'Edit employee' : 'Add employee',
     bodyHtml: `<div id="emp-err"></div>
       <div class="field"><label for="emp-name">Full name</label><input class="input" id="emp-name" name="name" type="text" placeholder="e.g. Ayush Sharma" value="${esc(emp ? emp.name : '')}" /></div>
-      ${!isEdit ? `<div class="field"><label for="emp-username">Username</label><input class="input" id="emp-username" name="username" type="text" autocapitalize="none" spellcheck="false" placeholder="e.g. ayush" /></div>` : ''}
+      <div class="field"><label for="emp-username">Login username</label><input class="input" id="emp-username" name="username" type="text" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="e.g. ayush.sharma" value="${esc(emp ? emp.username : '')}" /><p class="field-hint">Letters, numbers, dot, underscore, hyphen or @. Not case-sensitive.</p></div>
       <div class="field"><label for="emp-role">Role</label>
         <select class="select" id="emp-role" name="role">
           ${Object.entries(ROLE_LABEL).map(([k, v]) => `<option value="${k}" ${emp && emp.role === k ? 'selected' : (!emp && k === 'presales' ? 'selected' : '')}>${v}</option>`).join('')}
@@ -135,18 +144,33 @@ function openEmployeeSheet(view, emp) {
       <div class="field"><label for="emp-email">Email (optional)</label><input class="input" id="emp-email" name="email" type="email" placeholder="name@malharrealty.com" value="${esc(emp && emp.email ? emp.email : '')}" /></div>
       <div class="field"><label for="emp-phone">Phone (optional)</label><input class="input" id="emp-phone" name="phone" type="tel" inputmode="numeric" placeholder="10-digit mobile" value="${esc(emp && emp.phone ? emp.phone : '')}" /></div>
       <div class="field"><label for="emp-pipeline">Pipeline</label><select class="select" id="emp-pipeline" name="pipeline_id">${pipelineOpts}</select></div>
-      <div class="field"><label for="emp-password">${isEdit ? 'New password (leave blank to keep)' : 'Password'}</label><input class="input" id="emp-password" name="password" type="password" placeholder="${isEdit ? '••••••' : 'At least 6 characters'}" autocomplete="new-password" /></div>
+      <div class="field"><label for="emp-password">${isEdit ? 'New password (leave blank to keep)' : 'Password'}</label><input class="input" id="emp-password" name="password" type="password" placeholder="${isEdit ? '••••••••' : 'Min 8 characters, letters + numbers'}" autocomplete="new-password" /><p class="field-hint">${isEdit ? 'Setting a new password signs this employee out of all devices.' : 'Share this password with the employee securely.'}</p></div>
       ${isEdit ? `<div class="field"><label>Account status</label>
         <label style="display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;color:#2b3152;text-transform:none;letter-spacing:0">
           <span class="switch"><input type="checkbox" id="emp-active" ${emp.active ? 'checked' : ''} /><span class="sw-track"></span></span>
           Active (can sign in)
         </label>
-      </div>` : ''}`,
+      </div>
+      <div class="divider"></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn btn-ghost btn-sm" id="emp-transfer">${icon('swap', 14)} Transfer leads</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="emp-revoke">${icon('logout', 14)} Sign out all devices</button>
+      </div>
+      <p class="field-hint">${emp.last_login_at ? 'Last login ' + esc(fmtDate(emp.last_login_at)) : 'Never logged in'} · Created ${esc(fmtDate(emp.created_at))}</p>` : ''}`,
     footerHtml: `<button type="button" class="btn btn-ghost" data-close>Cancel</button>
       <button type="button" class="btn btn-primary" id="emp-save">${icon('check', 16)} ${isEdit ? 'Save changes' : 'Create employee'}</button>`,
     onMount(wrap) {
       const errBox = wrap.querySelector('#emp-err')
       const saveBtn = wrap.querySelector('#emp-save')
+      wrap.querySelector('#emp-transfer')?.addEventListener('click', () => openTransferSheet(view, emp))
+      wrap.querySelector('#emp-revoke')?.addEventListener('click', async () => {
+        try {
+          await api('/admin/employees/' + emp.id + '/revoke-sessions', { method: 'POST' })
+          toast(emp.name + ' signed out of all devices', 'ok')
+        } catch (err) {
+          errBox.innerHTML = formErrorHtml(err.message)
+        }
+      })
       saveBtn.addEventListener('click', async () => {
         errBox.innerHTML = ''
         const name = wrap.querySelector('#emp-name').value.trim()
@@ -154,13 +178,18 @@ function openEmployeeSheet(view, emp) {
         if (name.length < 2) { errBox.innerHTML = formErrorHtml('Please enter the employee name.'); return }
         const body = { name, role, email: wrap.querySelector('#emp-email').value.trim(), phone: wrap.querySelector('#emp-phone').value.trim(), pipeline_id: Number(wrap.querySelector('#emp-pipeline').value) || null }
         const password = wrap.querySelector('#emp-password').value
+        const pwBad = (pw) => pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)
+        body.username = wrap.querySelector('#emp-username').value.trim()
+        if (!/^[A-Za-z0-9._@-]{3,60}$/.test(body.username)) { errBox.innerHTML = formErrorHtml('Username must be 3–60 characters: letters, numbers, dot, underscore, hyphen or @.'); return }
         if (!isEdit) {
-          body.username = wrap.querySelector('#emp-username').value.trim().toLowerCase()
           body.password = password
-          if (!body.username) { errBox.innerHTML = formErrorHtml('Please enter a username.'); return }
-          if (password.length < 6) { errBox.innerHTML = formErrorHtml('Password must be at least 6 characters.'); return }
+          if (pwBad(password)) { errBox.innerHTML = formErrorHtml('Password must be at least 8 characters with letters and numbers.'); return }
         } else {
-          if (password) body.password = password
+          if (body.username === emp.username) delete body.username
+          if (password) {
+            if (pwBad(password)) { errBox.innerHTML = formErrorHtml('Password must be at least 8 characters with letters and numbers.'); return }
+            body.password = password
+          }
           body.active = wrap.querySelector('#emp-active').checked
         }
         saveBtn.disabled = true
@@ -180,6 +209,63 @@ function openEmployeeSheet(view, emp) {
       })
     }
   })
+}
+
+function openTransferSheet(view, emp) {
+  const others = ((state.meta && state.meta.employees) || []).filter((e) => e.id !== emp.id && e.active && e.role !== 'admin')
+  openSheet({
+    title: 'Transfer leads',
+    bodyHtml: `<div id="tr-err"></div>
+      <p style="margin:0 2px 12px;font-size:12.5px;color:#7e86a3">Move <b>${esc(emp.name)}</b>'s leads and pending follow-ups to another employee. Use this before deactivating someone so no lead is left unattended.</p>
+      <div class="field"><label for="tr-to">Transfer to</label>
+        <select class="select" id="tr-to"><option value="">Select employee</option>${others.map((e) => `<option value="${e.id}">${esc(e.name)} · ${esc(ROLE_LABEL[e.role] || e.role)}</option>`).join('')}</select>
+      </div>
+      <label style="display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;color:#2b3152">
+        <span class="switch"><input type="checkbox" id="tr-open" checked /><span class="sw-track"></span></span>Only open leads (skip Won / Lost)
+      </label>`,
+    footerHtml: `<button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button type="button" class="btn btn-primary" id="tr-save">${icon('swap', 16)} Transfer</button>`,
+    onMount(wrap) {
+      const btn = wrap.querySelector('#tr-save')
+      btn.addEventListener('click', async () => {
+        const to = Number(wrap.querySelector('#tr-to').value)
+        if (!to) { wrap.querySelector('#tr-err').innerHTML = formErrorHtml('Choose who should receive the leads.'); return }
+        btn.disabled = true
+        try {
+          const res = await api('/admin/employees/' + emp.id + '/transfer-leads', { method: 'POST', body: { to_user_id: to, only_open: wrap.querySelector('#tr-open').checked } })
+          closeSheet()
+          toast(`${res.transferred} lead${res.transferred === 1 ? '' : 's'} transferred`, 'ok')
+          if (ctx.appMarkLeadsDirty) ctx.appMarkLeadsDirty()
+          loadTab(view)
+        } catch (err) {
+          wrap.querySelector('#tr-err').innerHTML = formErrorHtml(err.message)
+          btn.disabled = false
+        }
+      })
+    }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Audit log
+// ---------------------------------------------------------------------------
+async function loadAudit(view, body) {
+  const data = await api('/admin/audit')
+  const items = data.items || []
+  if (!items.length) {
+    body.innerHTML = `<div class="panel">${emptyState({ iconName: 'info', title: 'No activity yet', text: 'Logins, employee changes, exports and integration changes appear here.' })}</div>`
+    return
+  }
+  body.innerHTML = `<div class="panel" style="padding:4px 12px">${items
+    .map((a) => `<div class="int-event">
+        <span class="int-ev-dot ${/failed/.test(a.action) ? 'error' : 'created'}"></span>
+        <div style="flex:1;min-width:0">
+          <div class="rc-title" style="font-size:12.5px">${esc(a.action.replace(/[._]/g, ' '))}</div>
+          <div class="rc-sub" style="white-space:normal">${esc(a.user_name)}${a.target ? ' · ' + esc(a.target) : ''}${a.detail ? ' · ' + esc(a.detail) : ''}</div>
+        </div>
+        <div class="rc-sub" style="font-size:10.5px;text-align:right">${esc(fmtWhen(a.created_at))}<br/>${esc(a.ip || '')}</div>
+      </div>`)
+    .join('')}</div>`
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +292,7 @@ async function loadSources(view, body) {
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">
           ${s.sub_sources.map((ss) => `<span class="pill ${ss.active ? '' : 'grey'}">${esc(ss.name)}${!ss.active ? ' (off)' : ''}</span>`).join('')}
-          <button type="button" class="pill" style="background:#eef1f8;color:#2f3fd4" data-add-sub="${s.id}">${icon('plus', 11)} Sub-source</button>
+          <button type="button" class="pill" style="background:#eef1f8;color:#157a6b" data-add-sub="${s.id}">${icon('plus', 11)} Sub-source</button>
         </div>
       </div>`
     )
@@ -363,7 +449,7 @@ async function loadPipelines(view, body) {
   body.innerHTML = `<div class="list-gap">${list
     .map(
       (p) => `<button type="button" class="row-card" data-edit-pipeline="${p.id}">
-        <span class="rc-icon" style="background:${esc(p.color || '#2f3fd8')}1f;color:${esc(p.color || '#2f3fd8')}">${icon('layers', 18)}</span>
+        <span class="rc-icon" style="background:${esc(p.color || '#157a6b')}1f;color:${esc(p.color || '#157a6b')}">${icon('layers', 18)}</span>
         <span class="rc-main">
           <span class="rc-title">${esc(p.name)} <span style="font-weight:600;color:#7e86a3;font-size:11px">#${esc(p.code)}</span></span>
           <span class="rc-sub">${p.lead_count} leads · ${p.active ? 'Active' : 'Inactive'}</span>
@@ -386,7 +472,7 @@ function openPipelineEditSheet(view, p) {
       <div class="field"><label for="pipe-name">Pipeline name</label><input class="input" id="pipe-name" type="text" placeholder="e.g. Presales Pipeline" value="${esc(p ? p.name : '')}" /></div>
       <div class="field-row">
         <div class="field"><label for="pipe-code">Identifier</label><input class="input" id="pipe-code" type="text" placeholder="e.g. 55" value="${esc(p ? p.code : '')}" /></div>
-        <div class="field"><label for="pipe-color">Colour</label><input class="input" id="pipe-color" type="color" value="${esc(p ? p.color || '#2f3fd8' : '#2f3fd8')}" style="padding:4px;height:44px" /></div>
+        <div class="field"><label for="pipe-color">Colour</label><input class="input" id="pipe-color" type="color" value="${esc(p ? p.color || '#157a6b' : '#157a6b')}" style="padding:4px;height:44px" /></div>
       </div>
       ${isEdit ? `<div class="field"><label>Status</label>
         <label style="display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;color:#2b3152;text-transform:none;letter-spacing:0">
