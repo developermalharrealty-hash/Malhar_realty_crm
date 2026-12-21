@@ -1,0 +1,448 @@
+// ===========================================================================
+// MALHAR REALTY — Presales CRM · application entry (router + shell)
+// ===========================================================================
+import { state, api, setSession, clearSession, restoreToken, can, isAdmin, loadMeta, buildQuery } from './js/api.js'
+import { icon, toast, esc, initials, openSheet, closeSheet, confirmSheet, avatarColor } from './js/ui.js'
+import { ctx } from './js/context.js'
+import { renderLogin } from './js/views/login.js'
+import { renderLeads, markLeadsDirty } from './js/views/leads.js'
+import { renderLeadDetail } from './js/views/leadDetail.js'
+import { renderFollowups } from './js/views/followups.js'
+import { renderSales } from './js/views/sales.js'
+import { renderReports } from './js/views/reports.js'
+import { renderAdmin } from './js/views/admin.js'
+import { renderMore } from './js/views/more.js'
+import './js/views/leadForm.js'
+
+const root = () => document.getElementById('root')
+
+state.onUnauthorized = () => {
+  clearSession()
+  if (!location.hash.startsWith('#/login')) {
+    location.hash = '#/login'
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+function parseRoute() {
+  const raw = (location.hash || '#/leads').replace(/^#/, '')
+  const [path, qs] = raw.split('?')
+  const params = new URLSearchParams(qs || '')
+  const seg = path.split('/').filter(Boolean)
+  return { path: '/' + seg.join('/'), seg, params }
+}
+
+function shellHtml() {
+  return `<div class="app-shell">
+    <div id="header-slot"></div>
+    <main id="view" tabindex="-1"></main>
+    <nav id="bottom-nav" class="bottom-nav" aria-label="Primary"></nav>
+  </div>`
+}
+
+// ---------------------------------------------------------------------------
+// Main blue header
+// ---------------------------------------------------------------------------
+function mainHeaderHtml() {
+  const u = state.user
+  const pipe = ctx.activePipeline()
+  return `<header class="app-header" id="app-header">
+    <div class="header-inner">
+      <button class="hdr-btn hdr-menu" type="button" data-action="open-drawer" aria-label="Open menu">${icon('menu', 20)}</button>
+      <div class="hdr-title">
+        <div class="hdr-name">${esc(u.name)}</div>
+        <div class="hdr-sub"><span class="hdr-pipe-dot"></span>${esc(pipe.name)} &bull; #${esc(pipe.code)}</div>
+      </div>
+      <button class="hdr-btn" type="button" data-action="open-pipeline" aria-label="Pipeline settings">${icon('settings', 19)}</button>
+      <button class="hdr-btn" type="button" data-action="logout" aria-label="Logout">${icon('logout', 19)}</button>
+    </div>
+  </header>`
+}
+
+function subHeaderHtml(title, subtitle) {
+  return `<header class="sub-header" id="app-header">
+    <button class="back-btn" type="button" data-action="go-back" aria-label="Go back">${icon('chevronLeft', 20)}</button>
+    <div class="sub-title">
+      <h2>${esc(title)}</h2>
+      ${subtitle ? `<p>${esc(subtitle)}</p>` : ''}
+    </div>
+    <span style="width:6px"></span>
+  </header>`
+}
+
+// ---------------------------------------------------------------------------
+// Bottom navigation
+// ---------------------------------------------------------------------------
+function bottomNavHtml(active) {
+  const items = [
+    { key: 'leads', label: 'Leads', ico: 'users', href: '#/leads' },
+    { key: 'followups', label: 'Follow-ups', ico: 'bell', href: '#/followups' },
+    { key: 'sales', label: 'Sales', ico: 'cart', href: '#/sales' },
+    { key: 'reports', label: 'Reports', ico: 'chart', href: '#/reports' }
+  ]
+  const overdue = ctx.fuCounts.overdue || 0
+  return items
+    .map(
+      (it) => `<a class="nav-item ${it.key === active ? 'active' : ''}" href="${it.href}" data-nav="${it.key}">
+        <span class="nav-ico">${icon(it.ico, 21, it.key === active ? 2.3 : 2)}</span>
+        <span>${it.label}</span>
+        ${it.key === 'followups' && overdue > 0 ? `<span class="nav-badge">${overdue > 99 ? '99+' : overdue}</span>` : ''}
+      </a>`
+    )
+    .join('')
+}
+
+// ---------------------------------------------------------------------------
+// Drawer + sheets reachable from the header
+// ---------------------------------------------------------------------------
+function openDrawer() {
+  closeSheet()
+  const u = state.user
+  const admin = isAdmin()
+  const wrap = document.createElement('div')
+  wrap.className = 'drawer-backdrop'
+  wrap.innerHTML = `<aside class="drawer" role="dialog" aria-label="Menu">
+    <div class="drawer-head">
+      <div class="dh-avatar">${esc(initials(u.name))}</div>
+      <div class="dh-name">${esc(u.name)}</div>
+      <div class="dh-role">${esc(roleLabel(u.role))}${u.email ? ' · ' + esc(u.email) : ''}</div>
+    </div>
+    <div class="drawer-section">
+      <div class="ds-title">Workspace</div>
+      <a class="drawer-item" href="#/leads" data-drawer-link><span class="di-ico">${icon('users', 17)}</span>Leads<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+      <a class="drawer-item" href="#/followups" data-drawer-link><span class="di-ico">${icon('bell', 17)}</span>Follow-ups${ctx.fuCounts.overdue ? `<span class="di-count" style="color:#c11f3e">${ctx.fuCounts.overdue} overdue</span>` : ''}</a>
+      <a class="drawer-item" href="#/sales" data-drawer-link><span class="di-ico">${icon('cart', 17)}</span>Sales</a>
+      <a class="drawer-item" href="#/reports" data-drawer-link><span class="di-ico">${icon('chart', 17)}</span>Reports</a>
+      <a class="drawer-item" href="#/more" data-drawer-link><span class="di-ico">${icon('info', 17)}</span>About &amp; install</a>
+    </div>
+    ${
+      admin
+        ? `<div class="drawer-section">
+      <div class="ds-title">Administration</div>
+      <a class="drawer-item" href="#/admin/employees" data-drawer-link><span class="di-ico">${icon('user', 17)}</span>Employees<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+      <a class="drawer-item" href="#/admin/sources" data-drawer-link><span class="di-ico">${icon('layers', 17)}</span>Sources &amp; Sub-sources<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+      <a class="drawer-item" href="#/admin/projects" data-drawer-link><span class="di-ico">${icon('building', 17)}</span>Projects<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+      <a class="drawer-item" href="#/admin/pipelines" data-drawer-link><span class="di-ico">${icon('settings', 17)}</span>Pipelines<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
+    </div>`
+        : ''
+    }
+    <div class="drawer-section">
+      <div class="ds-title">Account</div>
+      <button class="drawer-item" type="button" data-action="open-pipeline"><span class="di-ico">${icon('swap', 17)}</span>Pipeline: ${esc(ctx.activePipeline().name)}</button>
+      <button class="drawer-item" type="button" data-action="logout"><span class="di-ico">${icon('logout', 17)}</span>Logout</button>
+    </div>
+    <div class="drawer-foot" style="font-size:10.5px;color:#9aa1ba">MALHAR REALTY · Presales CRM</div>
+  </aside>`
+
+  wrap.addEventListener('click', (e) => {
+    if (e.target === wrap) wrap.remove()
+    const link = e.target.closest('[data-drawer-link]')
+    if (link) wrap.remove()
+    const act = e.target.closest('[data-action]')
+    if (act) {
+      wrap.remove()
+      handleAction(act.dataset.action)
+    }
+  })
+  document.body.appendChild(wrap)
+}
+
+function roleLabel(role) {
+  return role === 'admin' ? 'Administrator' : role === 'presales' ? 'Presales Employee' : 'Sales Employee'
+}
+
+function openPipelineSheet() {
+  const u = state.user
+  const pipelines = (state.meta && state.meta.pipelines) || []
+  const admin = isAdmin()
+  if (!admin) {
+    openSheet({
+      title: 'Pipeline',
+      bodyHtml: `<div class="row-card" style="box-shadow:none">
+          <div class="rc-icon">${icon('layers', 19)}</div>
+          <div class="rc-main">
+            <div class="rc-title">${esc(u.pipeline_name || 'Presales Pipeline')} &bull; #${esc(u.pipeline_code || '—')}</div>
+            <div class="rc-sub">Your assigned pipeline — contact an administrator to change it.</div>
+          </div>
+        </div>`
+    })
+    return
+  }
+  const current = state.pipelineFilter === 'all' ? 'all' : state.pipelineFilter || u.pipeline_id
+  const rows = [
+    `<button class="pipeline-opt ${current === u.pipeline_id ? 'selected' : ''}" data-pipe="${u.pipeline_id}">
+      <span class="po-dot" style="background:${esc(u.pipeline_color || '#2f3fd8')}"></span>${esc(u.pipeline_name || 'My Pipeline')} <span class="po-meta">#${esc(u.pipeline_code || '')}</span>
+    </button>`,
+    ...pipelines
+      .filter((p) => p.id !== u.pipeline_id)
+      .map(
+        (p) => `<button class="pipeline-opt ${current === p.id ? 'selected' : ''}" data-pipe="${p.id}">
+          <span class="po-dot" style="background:${esc(p.color || '#2f3fd8')}"></span>${esc(p.name)} <span class="po-meta">#${esc(p.code)}</span>
+        </button>`
+      ),
+    `<button class="pipeline-opt ${current === 'all' ? 'selected' : ''}" data-pipe="all">
+      <span class="po-dot" style="background:#5b6488"></span>All Pipelines <span class="po-meta">Admin view</span>
+    </button>`
+  ].join('')
+
+  const wrap = openSheet({
+    title: 'Switch Pipeline',
+    bodyHtml: `<p style="margin:0 2px 12px;font-size:12.5px;color:#7e86a3">Choose which pipeline to work on. This changes the leads, follow-ups, sales and reports you see.</p>
+      <div class="pipeline-list">${rows}</div>`,
+    onMount(el, close) {
+      el.querySelectorAll('[data-pipe]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const v = btn.dataset.pipe
+          state.pipelineFilter = v === 'all' ? 'all' : Number(v)
+          // "own pipeline" is equivalent to default → keep explicit value for clarity
+          close()
+          toast('Pipeline switched', 'ok')
+          if (ctx.appMarkLeadsDirty) ctx.appMarkLeadsDirty()
+          if (ctx.refreshFollowupsBadge) ctx.refreshFollowupsBadge()
+          ctx.rerender()
+        })
+      })
+    }
+  })
+  return wrap
+}
+
+async function doLogout() {
+  try {
+    await api('/auth/logout', { method: 'POST' })
+  } catch (e) {
+    /* ignore */
+  }
+  clearSession()
+  state.pipelineFilter = null
+  state.meta = null
+  location.hash = '#/login'
+}
+
+function handleAction(action) {
+  if (action === 'open-drawer') openDrawer()
+  else if (action === 'open-pipeline') openPipelineSheet()
+  else if (action === 'logout') {
+    confirmSheet({
+      title: 'Logout',
+      message: 'Are you sure you want to logout of Malhar Realty CRM?',
+      confirmLabel: 'Logout',
+      danger: true,
+      onConfirm: doLogout
+    })
+  } else if (action === 'go-back') {
+    if (history.length > 1) history.back()
+    else ctx.navigate('/leads')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Routing
+// ---------------------------------------------------------------------------
+let lastRouteKey = ''
+
+function renderRoute() {
+  const route = parseRoute()
+
+  // ---------- login (full-screen, no shell) ----------
+  if (!state.token || !state.user) {
+    const r = root()
+    r.innerHTML = '<div id="login-root" style="height:100%"></div>'
+    renderLogin(document.getElementById('login-root'))
+    return
+  }
+
+  const view = document.getElementById('view')
+  const headerSlot = document.getElementById('header-slot')
+  const navSlot = document.getElementById('bottom-nav')
+  if (!view || !headerSlot) {
+    // The persisted session became valid after a cold start — build the shell.
+    root().innerHTML = shellHtml()
+    return renderRoute()
+  }
+
+  navSlot.hidden = false
+
+  // ---------- special full-screen routes ----------
+  if (route.seg[0] === 'login') {
+    location.hash = '#/leads'
+    return
+  }
+
+  const seg = route.seg
+  let activeNav = ''
+  let showNav = true
+  let headerMode = 'main'
+
+  if (seg[0] === 'lead' && seg[1]) {
+    activeNav = 'leads'
+    showNav = false
+    headerMode = 'none'
+  } else if (seg[0] === 'admin') {
+    activeNav = 'leads'
+    showNav = false
+    headerMode = 'none'
+  } else if (seg[0] === 'more') {
+    activeNav = ''
+    showNav = false
+    headerMode = 'none'
+  } else if (seg[0] === 'followups') activeNav = 'followups'
+  else if (seg[0] === 'sales') activeNav = 'sales'
+  else if (seg[0] === 'reports') activeNav = 'reports'
+  else activeNav = 'leads'
+
+  // header — sub-pages render their own sticky sub-header inside #view
+  if (headerMode === 'main') headerSlot.innerHTML = mainHeaderHtml()
+  else headerSlot.innerHTML = ''
+
+  // bottom nav
+  navSlot.innerHTML = showNav ? bottomNavHtml(activeNav) : ''
+  navSlot.style.display = showNav ? '' : 'none'
+  view.style.paddingBottom = showNav ? '' : '12px'
+
+  // Remember scroll for the main list
+  const routeKey = location.hash
+  if (lastRouteKey !== routeKey) {
+    view.scrollTop = 0
+    lastRouteKey = routeKey
+  }
+
+  // ---------- view renderers ----------
+  try {
+    switch (seg[0]) {
+      case 'leads':
+        renderLeads(view)
+        break
+      case 'lead':
+        renderLeadDetail(view, seg[1])
+        break
+      case 'followups':
+        renderFollowups(view)
+        break
+      case 'sales':
+        renderSales(view)
+        break
+      case 'reports':
+        renderReports(view)
+        break
+      case 'admin':
+        renderAdmin(view, seg[1] || 'employees')
+        break
+      case 'more':
+        renderMore(view)
+        break
+      default:
+        renderLeads(view)
+    }
+  } catch (err) {
+    console.error(err)
+    view.innerHTML = `<div class="page"><div class="panel"><h4 style="margin:0 0 6px">Unable to render screen</h4>
+      <p style="font-size:12.5px;color:#7e86a3;margin:0 0 10px">${esc(err && err.message ? err.message : 'Unexpected error')}</p>
+      <button class="btn btn-primary btn-sm" onclick="location.reload()">Reload app</button></div></div>`
+  }
+}
+
+// Header delegation (open drawer / pipeline / logout / back)
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('#header-slot [data-action]')
+  if (!btn) return
+  handleAction(btn.dataset.action)
+})
+
+// Follow-up badge refresh
+async function refreshFollowupsBadge() {
+  if (!state.token) return
+  try {
+    const q = buildQuery({ bucket: 'today', pipeline_id: ctx.pipelineParam() })
+    const data = await api('/followups' + q)
+    // counts are scoped (not affected by bucket); fall back to list length when missing
+    ctx.fuCounts = data.counts || { today: 0, upcoming: 0, overdue: 0 }
+    const nav = document.getElementById('bottom-nav')
+    if (nav && nav.innerHTML) {
+      const active = nav.querySelector('.nav-item.active')?.dataset.nav || 'leads'
+      nav.innerHTML = bottomNavHtml(active)
+    }
+  } catch (e) {
+    /* non-fatal */
+  }
+}
+ctx.refreshFollowupsBadge = refreshFollowupsBadge
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+async function boot() {
+  ctx._rerender = renderRoute
+
+  // Register service worker (PWA)
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js?v=2').catch(() => {})
+    })
+  }
+
+  restoreToken()
+  if (!state.token) {
+    renderRoute()
+    return
+  }
+
+  try {
+    const me = await api('/auth/me')
+    state.user = me.user
+    state.permissions = me.permissions || []
+    await loadMeta()
+    await refreshFollowupsBadge()
+  } catch (e) {
+    clearSession()
+    renderRoute()
+    return
+  }
+
+  root().innerHTML = shellHtml()
+  renderRoute()
+}
+
+// Re-render on hash change
+window.addEventListener('hashchange', () => {
+  if (!state.user) {
+    renderRoute()
+    return
+  }
+  // Returning to the lead list from a detail page must reflect any mutations
+  if (parseRoute().seg[0] !== 'lead') markLeadsDirty()
+  renderRoute()
+  refreshFollowupsBadge()
+})
+
+// Called by views after mutations so badges stay current
+export function appRefreshBadge() {
+  refreshFollowupsBadge()
+}
+export function appRerender() {
+  renderRoute()
+}
+export function appMarkLeadsDirty() {
+  markLeadsDirty()
+}
+ctx.appRefreshBadge = appRefreshBadge
+ctx.appMarkLeadsDirty = appMarkLeadsDirty
+
+// Expose for views that need login transition
+ctx._showShell = () => {
+  root().innerHTML = shellHtml()
+  renderRoute()
+}
+
+window.__crmBoot = boot
+boot()
+
+// login view will call this after success
+ctx.onLoggedIn = async () => {
+  root().innerHTML = shellHtml()
+  lastRouteKey = ''
+  renderRoute()
+  refreshFollowupsBadge()
+}
