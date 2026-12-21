@@ -8,10 +8,10 @@ import { audit, authenticate, requireRole } from '../../core/auth'
 import { Router, badRequest, intId, json } from '../../core/http'
 import { IST_OFFSET_MS, isIsoDate, istRangeToUtc, parseSql } from '../../core/time'
 import { cols } from '../../db/mongo'
-import { ROLE_LABELS } from '../../db/types'
+import { CHANNEL_LABELS, ROLE_LABELS } from '../../db/types'
 import { loadLookups, userName } from '../catalog/lookups'
 
-const DATASETS = ['leads', 'followups', 'activities', 'sales', 'employees'] as const
+const DATASETS = ['leads', 'calls', 'visits', 'followups', 'activities', 'sales', 'bookings', 'employees'] as const
 type Dataset = (typeof DATASETS)[number]
 
 function ist(sql: string | null | undefined): string {
@@ -68,11 +68,11 @@ async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> 
           { header: 'Lead ID', key: 'code', width: 10 }, { header: 'Name', key: 'name', width: 24 },
           { header: 'Mobile', key: 'mobile', width: 15 }, { header: 'Email', key: 'email', width: 26 },
           { header: 'Status', key: 'status', width: 9 }, { header: 'Pipeline', key: 'pipeline', width: 18 },
-          { header: 'Source', key: 'source', width: 15 }, { header: 'Sub-source', key: 'sub', width: 16 },
+          { header: 'Source', key: 'source', width: 15 }, { header: 'Site visits', key: 'visits', width: 10 },
           { header: 'Project', key: 'project', width: 18 }, { header: 'Presales owner', key: 'pre', width: 18 },
           { header: 'Sales owner', key: 'sales', width: 18 }, { header: 'Requirements', key: 'req', width: 30 },
           { header: 'Property interest', key: 'interest', width: 20 }, { header: 'Remarks', key: 'remarks', width: 30 },
-          { header: 'Channel', key: 'channel', width: 9 }, { header: 'Meta form', key: 'form', width: 20 },
+          { header: 'Came via', key: 'channel', width: 16 }, { header: 'Form', key: 'form', width: 20 },
           { header: 'Campaign', key: 'campaign', width: 20 }, { header: 'Ad set', key: 'adset', width: 18 },
           { header: 'Ad', key: 'ad', width: 18 }, { header: 'Created (IST)', key: 'created', width: 17 },
           { header: 'Updated (IST)', key: 'updated', width: 17 },
@@ -81,13 +81,67 @@ async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> 
           code: l.lead_code, name: l.name, mobile: l.mobile, email: l.email, status: l.status,
           pipeline: lk.pipelines.get(l.pipeline_id)?.name || '',
           source: l.source_id ? lk.sources.get(l.source_id)?.name || '' : '',
-          sub: l.sub_source_id ? lk.subSources.get(l.sub_source_id)?.name || '' : '',
+          visits: l.visit_count || 0,
           project: l.project_id ? lk.projects.get(l.project_id)?.name || '' : '',
           pre: userName(lk, l.presales_owner_id) || '', sales: userName(lk, l.sales_owner_id) || '',
           req: l.requirements, interest: l.property_interest, remarks: l.remarks,
-          channel: l.channel === 'meta' ? 'Meta' : 'Manual',
-          form: l.meta?.form_name || '', campaign: l.meta?.campaign_name || '', adset: l.meta?.adset_name || '', ad: l.meta?.ad_name || '',
+          channel: CHANNEL_LABELS[l.channel] || 'Manual entry',
+          form: l.meta?.form_name || l.form_info?.form || '', campaign: l.meta?.campaign_name || '', adset: l.meta?.adset_name || '', ad: l.meta?.ad_name || '',
           created: ist(l.created_at), updated: ist(l.updated_at),
+        })),
+      })
+    } else if (ds === 'calls') {
+      const docs = await c.calls.find({ ...inRange('created_at'), ...leadIdFilter }).sort({ created_at: 1 }).toArray()
+      await ensureLeadNames(docs.map((d) => d.lead_id))
+      sheets.push({
+        name: 'Calls',
+        columns: [
+          { header: 'When (IST)', key: 'at', width: 17 }, { header: 'Lead ID', key: 'code', width: 10 },
+          { header: 'Lead name', key: 'lead', width: 24 }, { header: 'Called by', key: 'by', width: 18 },
+          { header: 'Outcome', key: 'outcome', width: 16 }, { header: 'Note', key: 'note', width: 40 },
+        ],
+        rows: docs.map((x) => ({
+          at: ist(x.created_at), code: leadNames.get(x.lead_id)?.code || x.lead_id, lead: leadNames.get(x.lead_id)?.name || '',
+          by: userName(lk, x.user_id) || '', outcome: x.outcome, note: x.note,
+        })),
+      })
+    } else if (ds === 'visits') {
+      const docs = await c.visits.find({ ...inRange('visited_at'), ...leadIdFilter }).sort({ visited_at: 1 }).toArray()
+      await ensureLeadNames(docs.map((d) => d.lead_id))
+      sheets.push({
+        name: 'Site visits',
+        columns: [
+          { header: 'Visited (IST)', key: 'at', width: 17 }, { header: 'Lead ID', key: 'code', width: 10 },
+          { header: 'Lead name', key: 'lead', width: 24 }, { header: 'Category', key: 'cat', width: 12 },
+          { header: 'Projects shown', key: 'projects', width: 32 }, { header: 'Remark', key: 'remark', width: 40 },
+          { header: 'Next follow-up (IST)', key: 'next', width: 18 }, { header: 'Logged by', key: 'by', width: 18 },
+        ],
+        rows: docs.map((v) => ({
+          at: ist(v.visited_at), code: leadNames.get(v.lead_id)?.code || v.lead_id, lead: leadNames.get(v.lead_id)?.name || '',
+          cat: v.category, projects: v.project_ids.map((x) => lk.projects.get(x)?.name || '').filter(Boolean).join(', '),
+          remark: v.remark, next: ist(v.next_followup_at), by: userName(lk, v.created_by) || '',
+        })),
+      })
+    } else if (ds === 'bookings') {
+      const df = p.from && p.to ? { invoice_date: { $gte: p.from, $lte: p.to } } : {}
+      const docs = await c.bookings.find({ ...df, ...(pipelineLeadIds ? { lead_id: { $in: pipelineLeadIds } } : {}) }).sort({ invoice_date: 1 }).toArray()
+      sheets.push({
+        name: 'Bookings',
+        columns: [
+          { header: 'Invoice no', key: 'no', width: 18 }, { header: 'Date', key: 'date', width: 11 },
+          { header: 'Client', key: 'client', width: 24 }, { header: 'Client GSTIN', key: 'gstin', width: 17 },
+          { header: 'Project', key: 'project', width: 18 }, { header: 'Unit', key: 'unit', width: 10 },
+          { header: 'Agreement value (₹)', key: 'agreement', width: 17 }, { header: 'Brokerage %', key: 'pct', width: 11 },
+          { header: 'Brokerage (₹)', key: 'brokerage', width: 14 }, { header: 'CGST (₹)', key: 'cgst', width: 11 },
+          { header: 'SGST (₹)', key: 'sgst', width: 11 }, { header: 'IGST (₹)', key: 'igst', width: 11 },
+          { header: 'Total (₹)', key: 'total', width: 13 }, { header: 'Received (₹)', key: 'received', width: 13 },
+          { header: 'Balance (₹)', key: 'balance', width: 13 }, { header: 'Status', key: 'status', width: 10 },
+        ],
+        rows: docs.map((b) => ({
+          no: b.invoice_no, date: b.invoice_date, client: b.client.company_name || b.client.name, gstin: b.client.gstin,
+          project: b.project_name, unit: b.unit_no, agreement: b.agreement_value, pct: b.brokerage_percent,
+          brokerage: b.brokerage_amount, cgst: b.cgst, sgst: b.sgst, igst: b.igst, total: b.total,
+          received: b.amount_received, balance: b.balance, status: b.status,
         })),
       })
     } else if (ds === 'followups') {
@@ -181,14 +235,17 @@ export function registerExportRoutes(r: Router) {
     const pipeFilter = p.pipelineId ? { pipeline_id: p.pipelineId } : {}
     const ids = p.pipelineId ? await c.leads.find(pipeFilter, { projection: { id: 1 } }).map((l) => l.id).toArray() : null
     const lf = ids ? { lead_id: { $in: ids } } : {}
-    const [leads, followups, activities, sales, employees] = await Promise.all([
+    const [leads, calls, visits, followups, activities, sales, bookings, employees] = await Promise.all([
       c.leads.countDocuments({ ...inRange('created_at'), ...pipeFilter }),
+      c.calls.countDocuments({ ...inRange('created_at'), ...lf }),
+      c.visits.countDocuments({ ...inRange('visited_at'), ...lf }),
       c.followups.countDocuments({ ...inRange('due_at'), ...lf }),
       c.activities.countDocuments({ ...inRange('created_at'), ...lf }),
       c.sales.countDocuments({ ...inRange('recorded_at'), ...lf }),
+      c.bookings.countDocuments(p.from && p.to ? { invoice_date: { $gte: p.from, $lte: p.to } } : {}),
       c.users.countDocuments({}),
     ])
-    return json({ counts: { leads, followups, activities, sales, employees } })
+    return json({ counts: { leads, calls, visits, followups, activities, sales, bookings, employees } })
   })
 
   r.get('/admin/export', async (ctx) => {
