@@ -4,3 +4,7 @@ node_modules
 *.log
 .DS_Store
 *.tsbuildinfo
+.env
+.env*.local
+.env.production
+logs/
