@@ -67,7 +67,12 @@ export async function api(path, opts = {}) {
   }
 
   if (raw) {
-    if (!res.ok) throw new ApiError('Request failed (' + res.status + ')', res.status)
+    if (!res.ok) {
+      let msg = 'Request failed (' + res.status + ')'
+      try { const j = await res.json(); if (j && j.error) msg = j.error } catch (e) {}
+      if (res.status === 401 && state.onUnauthorized) state.onUnauthorized()
+      throw new ApiError(msg, res.status)
+    }
     return res
   }
 
@@ -86,6 +91,24 @@ export async function api(path, opts = {}) {
     throw new ApiError((data && data.error) || 'Request failed (' + res.status + ')', res.status, data)
   }
   return data
+}
+
+/** Authenticated file download (exports). Returns the saved filename. */
+export async function downloadFile(path, fallbackName = 'export') {
+  const res = await api(path, { raw: true })
+  const cd = res.headers.get('content-disposition') || ''
+  const m = /filename="?([^";]+)"?/i.exec(cd)
+  const name = m ? m[1] : fallbackName
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 4000)
+  return name
 }
 
 export async function loadMeta(force = false) {
