@@ -1,0 +1,30 @@
+# /etc/nginx/sites-available/malhar-crm
+# Replace crm.malharrealty.com with your domain, then:
+#   sudo ln -s /etc/nginx/sites-available/malhar-crm /etc/nginx/sites-enabled/
+#   sudo nginx -t && sudo systemctl reload nginx
+#   sudo certbot --nginx -d crm.malharrealty.com      # free HTTPS (required for Meta + Chrome push)
+
+server {
+    listen 80;
+    server_name crm.malharrealty.com;
+
+    client_max_body_size 2m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 120s;   # large Excel exports
+    }
+
+    location /_next/static/ {
+        proxy_pass http://127.0.0.1:3000;
+        expires 365d;
+        add_header Cache-Control "public, immutable";
+    }
+}
