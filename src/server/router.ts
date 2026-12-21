@@ -37,7 +37,7 @@ router.get('/health', async () => {
   } catch (e: any) {
     const msg = String(e?.message || e)
     let hint = 'Check MONGODB_URI.'
-    if (/Server selection timed out|ETIMEDOUT|ECONNREFUSED|whitelist|IP/i.test(msg)) {
+    if (/Server selection timed out|ETIMEDOUT|ECONNREFUSED|whitelist|SSL alert number 80|tlsv1 alert internal error|IP/i.test(msg)) {
       hint = 'MongoDB Atlas is refusing the connection. In Atlas → Network Access add 0.0.0.0/0 (Allow access from anywhere).'
     } else if (/auth|Authentication failed|bad auth/i.test(msg)) {
       hint = 'MongoDB username or password in MONGODB_URI is wrong.'
