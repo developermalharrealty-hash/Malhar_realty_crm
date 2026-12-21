@@ -7,12 +7,14 @@ import { Router, clientIp, errorResponse, json, type RequestCtx } from './core/h
 import { env } from './config/env'
 import { cols, getDb } from './db/mongo'
 import { registerAuthRoutes } from './domains/auth/routes'
+import { registerBookingRoutes } from './domains/bookings/routes'
 import { registerCatalogRoutes } from './domains/catalog/routes'
 import { registerExportRoutes } from './domains/export/routes'
 import { registerFollowupRoutes } from './domains/followups/routes'
 import { registerIntegrationRoutes } from './domains/integrations/routes'
 import { registerLeadRoutes } from './domains/leads/routes'
 import { registerNotificationRoutes } from './domains/notifications/routes'
+import { registerPrivacyRoutes } from './domains/privacy/routes'
 import { registerReportRoutes } from './domains/reports/routes'
 import { registerUserRoutes } from './domains/users/routes'
 
@@ -58,6 +60,8 @@ registerReportRoutes(router)
 registerNotificationRoutes(router)
 registerIntegrationRoutes(router)
 registerExportRoutes(router)
+registerBookingRoutes(router)
+registerPrivacyRoutes(router)
 
 router.get('/admin/audit', async (ctx) => {
   const me = await authenticate(ctx.req)
