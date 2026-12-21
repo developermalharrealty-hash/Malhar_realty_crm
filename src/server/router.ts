@@ -4,6 +4,7 @@
 import 'server-only'
 import { authenticate, requireRole } from './core/auth'
 import { Router, clientIp, errorResponse, json, type RequestCtx } from './core/http'
+import { env } from './config/env'
 import { cols, getDb } from './db/mongo'
 import { registerAuthRoutes } from './domains/auth/routes'
 import { registerCatalogRoutes } from './domains/catalog/routes'
@@ -17,10 +18,35 @@ import { registerUserRoutes } from './domains/users/routes'
 
 const router = new Router()
 
+// Health check with a precise (secret-free) reason when something is wrong,
+// so hosting problems can be diagnosed without server logs.
 router.get('/health', async () => {
-  const db = await getDb()
-  await db.command({ ping: 1 })
-  return json({ ok: true, db: 'up', time: new Date().toISOString() })
+  const required = ['MONGODB_URI', 'JWT_SECRET', 'ENCRYPTION_KEY']
+  const missing = required.filter((k) => !process.env[k] || !String(process.env[k]).trim())
+  if (missing.length) {
+    return json({ ok: false, stage: 'config', error: `Missing environment variables: ${missing.join(', ')}. Add them in your hosting settings and redeploy.` }, 503)
+  }
+  try {
+    env()
+  } catch (e) {
+    return json({ ok: false, stage: 'config', error: (e as Error).message }, 503)
+  }
+  try {
+    const db = await getDb()
+    await db.command({ ping: 1 })
+  } catch (e: any) {
+    const msg = String(e?.message || e)
+    let hint = 'Check MONGODB_URI.'
+    if (/Server selection timed out|ETIMEDOUT|ECONNREFUSED|whitelist|IP/i.test(msg)) {
+      hint = 'MongoDB Atlas is refusing the connection. In Atlas → Network Access add 0.0.0.0/0 (Allow access from anywhere).'
+    } else if (/auth|Authentication failed|bad auth/i.test(msg)) {
+      hint = 'MongoDB username or password in MONGODB_URI is wrong.'
+    } else if (/querySrv|ENOTFOUND|EAI_AGAIN/i.test(msg)) {
+      hint = 'MongoDB host in MONGODB_URI cannot be resolved — check the cluster address.'
+    }
+    return json({ ok: false, stage: 'database', error: hint, detail: msg.replace(/mongodb(\+srv)?:\/\/[^@\s]+@/gi, 'mongodb$1://***@').slice(0, 300) }, 503)
+  }
+  return json({ ok: true, db: 'up', app_url: env().appUrl, time: new Date().toISOString() })
 })
 
 registerAuthRoutes(router)
