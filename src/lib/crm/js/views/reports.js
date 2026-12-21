@@ -130,20 +130,20 @@ function trendChart(trend) {
     .join('')
 
   const dots = trend
-    .map((t, i) => (t.count > 0 ? `<circle cx="${x(i).toFixed(1)}" cy="${y(t.count).toFixed(1)}" r="2.6" fill="#fff" stroke="#3b52e4" stroke-width="1.8"/>` : ''))
+    .map((t, i) => (t.count > 0 ? `<circle cx="${x(i).toFixed(1)}" cy="${y(t.count).toFixed(1)}" r="2.6" fill="#fff" stroke="#157a6b" stroke-width="1.8"/>` : ''))
     .join('')
 
   return `<div class="trend-wrap">
     <svg class="trend-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Leads created in the last 14 days">
       <defs>
         <linearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#3b52e4" stop-opacity="0.22"/>
-          <stop offset="100%" stop-color="#3b52e4" stop-opacity="0.02"/>
+          <stop offset="0%" stop-color="#157a6b" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="#157a6b" stop-opacity="0.02"/>
         </linearGradient>
       </defs>
       ${gridLines.join('')}
       <path d="${area}" fill="url(#trendFill)"/>
-      <path d="${line}" fill="none" stroke="#3b52e4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="${line}" fill="none" stroke="#157a6b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
       ${dots}
       ${labels}
     </svg>

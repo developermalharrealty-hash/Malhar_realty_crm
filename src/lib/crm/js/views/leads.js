@@ -98,7 +98,7 @@ function leadCardHtml(lead) {
 function chipsHtml() {
   const c = S.counts
   const items = [
-    { key: 'all', label: 'All leads', count: c.all, color: '#2f3fd4' },
+    { key: 'all', label: 'All leads', count: c.all, color: '#157a6b' },
     { key: 'New', label: 'New', count: c.New, color: STATUS_META.New.color },
     { key: 'Warm', label: 'Warm', count: c.Warm, color: STATUS_META.Warm.color },
     { key: 'Cold', label: 'Cold', count: c.Cold, color: STATUS_META.Cold.color },
@@ -512,7 +512,7 @@ function openSourceSheet(view) {
   const rows = sources
     .map(
       (s) => `<button type="button" class="pipeline-opt ${S.filters.source_id === s.id ? 'selected' : ''}" data-src="${s.id}">
-        <span class="po-dot" style="background:#4c5ad9"></span>${esc(s.name)}
+        <span class="po-dot" style="background:#157a6b"></span>${esc(s.name)}
         <span class="po-meta">${s.count !== null && s.count !== undefined ? s.count + ' leads' : ''}</span>
       </button>`
     )

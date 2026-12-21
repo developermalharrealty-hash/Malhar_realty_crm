@@ -29,7 +29,7 @@ export const ctx = {
     const u = state.user
     let name = u.pipeline_name || 'Presales Pipeline'
     let code = u.pipeline_code || '—'
-    let color = u.pipeline_color || '#2f3fd8'
+    let color = u.pipeline_color || '#157a6b'
     if (u.role === 'admin') {
       if (state.pipelineFilter === 'all') {
         return { name: 'All Pipelines', code: 'ALL', color: '#5b6488' }

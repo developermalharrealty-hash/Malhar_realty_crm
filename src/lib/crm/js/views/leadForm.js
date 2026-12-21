@@ -47,6 +47,7 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
         <label for="lf-mobile">Mobile *</label>
         <input class="input" id="lf-mobile" name="mobile" type="tel" inputmode="numeric" placeholder="10-digit number"
           value="${esc(isEdit && lead.mobile ? lead.mobile : '')}" />
+        <div id="lf-dup"></div>
       </div>
       <div class="field">
         <label for="lf-leadcode">Lead ID</label>
@@ -144,6 +145,7 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
       mobileInput.addEventListener('blur', () => {
         const digits = mobileInput.value.replace(/\D/g, '')
         if (digits.length > 10) mobileInput.value = digits.slice(-10)
+        checkDuplicate(wrap, mobileInput.value, isEdit ? lead : null)
       })
 
       saveBtn.addEventListener('click', async () => {
@@ -208,6 +210,9 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
           }
         } catch (err) {
           errBox.innerHTML = formErrorHtml(err.message || 'Could not save lead')
+          if (err.data && err.data.duplicate_lead_id) {
+            errBox.innerHTML += `<a class="btn btn-ghost btn-sm" style="margin:-4px 0 10px" href="#/lead/${err.data.duplicate_lead_id}" data-close>${icon('eye', 14)} Open existing lead</a>`
+          }
           errBox.scrollIntoView({ block: 'nearest' })
           saveBtn.disabled = false
           saveBtn.innerHTML = `${icon('check', 16)} ${isEdit ? 'Save changes' : 'Create lead'}`
@@ -215,6 +220,25 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
       })
     }
   })
+}
+
+async function checkDuplicate(wrap, value, currentLead) {
+  const box = wrap.querySelector('#lf-dup')
+  if (!box) return
+  const digits = String(value || '').replace(/\D/g, '').slice(-10)
+  box.innerHTML = ''
+  if (digits.length < 10) return
+  if (currentLead && String(currentLead.mobile || '').replace(/\D/g, '').slice(-10) === digits) return
+  try {
+    const res = await api('/leads/check-duplicate?mobile=' + encodeURIComponent(digits))
+    const d = res.duplicate
+    if (d && (!currentLead || d.id !== currentLead.id)) {
+      box.innerHTML = `<div class="dup-warn">${icon('alert', 14)}<span>Already in CRM: <b>#${esc(d.lead_code)} · ${esc(d.name)}</b>${d.owner ? ' (owner: ' + esc(d.owner) + ')' : ''}</span>
+        <a href="#/lead/${d.id}" data-close>Open</a></div>`
+    }
+  } catch (e) {
+    /* ignore */
+  }
 }
 
 ctx.openLeadForm = openLeadForm

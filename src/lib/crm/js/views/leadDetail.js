@@ -137,6 +137,18 @@ export function renderLeadDetail(view, id) {
         </div>
       </section>
 
+      ${lead.meta ? `<section class="panel" aria-label="Meta lead details">
+        <div class="panel-title">${icon('layers', 14)} Meta Lead Ads</div>
+        <div class="info-grid">
+          <div class="info-cell"><div class="info-label">Form</div><div class="info-value">${esc(lead.meta.form_name || '—')}</div></div>
+          <div class="info-cell"><div class="info-label">Platform</div><div class="info-value">${esc(lead.meta.platform ? (lead.meta.platform === 'ig' ? 'Instagram' : lead.meta.platform === 'fb' ? 'Facebook' : lead.meta.platform) : '—')}</div></div>
+          <div class="info-cell"><div class="info-label">Campaign</div><div class="info-value">${esc(lead.meta.campaign_name || '—')}</div></div>
+          <div class="info-cell"><div class="info-label">Ad set</div><div class="info-value">${esc(lead.meta.adset_name || '—')}</div></div>
+          <div class="info-cell wide"><div class="info-label">Ad</div><div class="info-value">${esc(lead.meta.ad_name || '—')}</div></div>
+          ${(lead.meta.field_data || []).map((f) => `<div class="info-cell wide"><div class="info-label">${esc(String(f.name).replace(/_/g, ' '))}</div><div class="info-value multiline">${esc((f.values || []).join(', '))}</div></div>`).join('')}
+        </div>
+      </section>` : ''}
+
       <section class="panel" aria-label="Requirements">
         <div class="panel-title">${icon('building', 14)} Requirements &amp; interest</div>
         <div class="info-grid">
@@ -558,8 +570,8 @@ async function openReassignSheet(view, id, lead) {
   if (!meta) meta = await api('/admin/meta').catch(() => null)
   if (!meta) { toast('Could not load employees', 'err'); return }
 
-  const presales = meta.employees.filter((e) => e.role === 'presales' || e.role === 'admin')
-  const sales = meta.employees.filter((e) => e.role === 'sales' || e.role === 'admin')
+  const presales = meta.employees.filter((e) => e.active && (e.role === 'presales' || e.role === 'admin'))
+  const sales = meta.employees.filter((e) => e.active && (e.role === 'sales' || e.role === 'admin'))
 
   const opts = (list, current, noneLabel) =>
     `<option value="">${noneLabel}</option>` +
