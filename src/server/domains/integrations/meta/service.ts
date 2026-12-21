@@ -16,8 +16,8 @@ import { decryptSecret, encryptSecret, maskSecret, randomToken, timingSafeEqualS
 import { nowSql, toSql } from '../../../core/time'
 import { cols } from '../../../db/mongo'
 import type { LeadMetaInfo } from '../../../db/types'
-import { addActivity, createLead } from '../../leads/service'
-import { notifyAdmins, notifyUsers } from '../../notifications/service'
+import { createLead, recordReEnquiry } from '../../leads/service'
+import { notifyAdmins } from '../../notifications/service'
 
 const SETTINGS_ID = 'meta'
 
@@ -356,7 +356,6 @@ export async function ingestLeadgen(leadgenId: string, kind: 'webhook' | 'sync',
     const projectId = (formId && s.form_projects?.[formId]) || s.default_project_id || null
 
     const metaSource = await c.sources.findOne({ system_key: 'meta' })
-    const metaSub = metaSource ? await c.subSources.findOne({ source_id: metaSource.id, system_key: 'meta_lead_form' }) : null
 
     const meta: LeadMetaInfo = {
       leadgen_id: gl.id || leadgenId,
@@ -383,7 +382,6 @@ export async function ingestLeadgen(leadgenId: string, kind: 'webhook' | 'sync',
         email,
         status: 'New',
         source_id: metaSource?.id,
-        sub_source_id: metaSub?.id,
         project_id: projectId,
         pipeline_id: s.default_pipeline_id,
         requirements: extra,
@@ -395,10 +393,7 @@ export async function ingestLeadgen(leadgenId: string, kind: 'webhook' | 'sync',
 
     if (!result.created) {
       // Same person enquired again (same mobile in this pipeline).
-      await addActivity(result.lead.id, null, 'Integration', 'Re-enquiry received from Meta Lead Ads', [formName && `Form: ${formName}`, gl.campaign_name && `Campaign: ${gl.campaign_name}`, extra].filter(Boolean).join('\n') || null, { leadgen_id: meta.leadgen_id })
-      await c.leads.updateOne({ id: result.lead.id }, { $set: { updated_at: nowSql() } })
-      const notifyIds = [result.lead.presales_owner_id, result.lead.sales_owner_id]
-      await notifyUsers(notifyIds, { type: 'meta_lead', title: `Re-enquiry: ${result.lead.name}`, body: `#${result.lead.lead_code} submitted a Meta form again`, lead_id: result.lead.id })
+      await recordReEnquiry(result.lead, 'meta', [formName && `Form: ${formName}`, gl.campaign_name && `Campaign: ${gl.campaign_name}`, extra].filter(Boolean).join('\n') || null)
       await logEvent({ kind, leadgen_id: leadgenId, form_id: formId, page_id: meta.page_id, status: 'duplicate', lead_id: result.lead.id, error: null })
       return { status: 'duplicate' as const, lead_id: result.lead.id }
     }

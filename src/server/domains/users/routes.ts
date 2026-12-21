@@ -36,6 +36,7 @@ async function presentEmployees(filter: Record<string, unknown> = {}) {
     active: u.active ? 1 : 0,
     pipeline_id: u.pipeline_id,
     pipeline_name: pm.get(u.pipeline_id)?.name || '',
+    receives_leads: u.role === 'presales' && u.receives_leads !== false ? 1 : 0,
     last_login_at: u.last_login_at,
     created_at: u.created_at,
     presales_leads: pc.get(u.id) || 0,
@@ -94,6 +95,7 @@ export function registerUserRoutes(r: Router) {
       role,
       active: true,
       pipeline_id: pipelineId,
+      receives_leads: b.receives_leads === undefined ? true : !!b.receives_leads,
       password_hash: await hashPassword(password),
       token_version: 0,
       last_login_at: null,
@@ -160,6 +162,7 @@ export function registerUserRoutes(r: Router) {
       if (!active && emp.active) revoke = true
       set.active = active
     }
+    if (b.receives_leads !== undefined) set.receives_leads = !!b.receives_leads
     if (b.pipeline_id !== undefined && b.pipeline_id !== null) {
       const pid = requireIntId(b.pipeline_id, 'pipeline')
       if (!(await c.pipelines.findOne({ id: pid }))) throw badRequest('Pipeline not found')

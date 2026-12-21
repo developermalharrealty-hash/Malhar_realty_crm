@@ -76,7 +76,7 @@ export async function notifyUsers(userIds: (number | null | undefined)[], input:
       })
     }
     await c.notifications.insertMany(docs)
-    await pushToUsers(targets, { title: input.title, body: input.body, url, tag: input.lead_id ? `lead-${input.lead_id}-${input.type}` : undefined })
+    await pushToUsers(targets, { type: input.type, title: input.title, body: input.body, url, tag: input.lead_id ? `lead-${input.lead_id}-${input.type}` : undefined })
   } catch (e) {
     console.error('[notify] failed', e)
   }
@@ -92,7 +92,7 @@ export async function notifyAdmins(input: NotifyInput, exceptUserId?: number | n
   }
 }
 
-async function pushToUsers(userIds: number[], payload: { title: string; body: string; url: string; tag?: string }) {
+async function pushToUsers(userIds: number[], payload: { type?: string; title: string; body: string; url: string; tag?: string }) {
   const c = await cols()
   const subs = await c.pushSubs.find({ user_id: { $in: userIds } }).toArray()
   if (!subs.length) return

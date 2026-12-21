@@ -8,7 +8,7 @@ import { istDate, istRangeToUtc, normaliseClientDateTime, nowSql, parseSql } fro
 import { cols, nextId } from '../../db/mongo'
 import type { FollowupDoc, LeadDoc, UserDoc } from '../../db/types'
 import { loadLookups, userName, type Lookups } from '../catalog/lookups'
-import { addActivity, canAccessLead, getAccessibleLead, leadScope, maskMobile } from '../leads/service'
+import { addActivity, canAccessLead, getAccessibleLead, isClosed, leadScope, maskMobile, touchLead } from '../leads/service'
 import { notifyUsers } from '../notifications/service'
 
 function todayBounds() {
@@ -94,7 +94,7 @@ export function registerFollowupRoutes(r: Router) {
     if (!dueAt) throw badRequest('Please choose a valid date and time.')
     const due = parseSql(dueAt)!
     if (due.getTime() < Date.now() - 5 * 60 * 1000) throw badRequest('Follow-up time must be in the future.')
-    if (lead.status === 'Win' || lead.status === 'Lost') throw badRequest(`This lead is closed (${lead.status}).`)
+    if (isClosed(lead.status)) throw badRequest(`This lead is closed (${lead.status}).`)
     const c = await cols()
     let assignee = user.id
     const requested = intId(ctx.body.assigned_to)
@@ -119,6 +119,7 @@ export function registerFollowupRoutes(r: Router) {
     }
     await c.followups.insertOne({ ...doc })
     await addActivity(lead.id, user, 'Followup', 'Follow-up scheduled', doc.note || null, { due_at: dueAt })
+    await touchLead(lead.id)
     if (assignee !== user.id) {
       await notifyUsers([assignee], { type: 'system', title: `Follow-up assigned: ${lead.name}`, body: `#${lead.lead_code} · by ${user.name}`, lead_id: lead.id })
     }
@@ -140,15 +141,19 @@ export function registerFollowupRoutes(r: Router) {
     const user = await authenticate(ctx.req)
     const { fu, lead } = await loadOwnFollowup(user, requireIntId(ctx.params.id))
     if (fu.status !== 'pending') throw badRequest('This follow-up is already closed.')
-    const outcome = str(ctx.body.outcome, 1000) || 'Completed'
+    const outcome = str(ctx.body.outcome, 1000)
+    if (outcome.length < 3) throw badRequest('Write what happened on this follow-up (the outcome) before marking it done.')
+    const nextCheck = normaliseClientDateTime(ctx.body.next_due_at)
+    if (ctx.body.next_due_at && (!nextCheck || parseSql(nextCheck)!.getTime() < Date.now() - 5 * 60 * 1000)) throw badRequest('Next follow-up time must be in the future.')
     const now = nowSql()
     const c = await cols()
     await c.followups.updateOne({ id: fu.id, status: 'pending' }, { $set: { status: 'done', outcome, completed_at: now } })
     await addActivity(lead.id, user, 'Followup', 'Follow-up completed', outcome)
+    await touchLead(lead.id)
 
     let next = null
     const nextDue = normaliseClientDateTime(ctx.body.next_due_at)
-    if (nextDue) {
+    if (nextDue && !isClosed(lead.status)) {
       const doc: FollowupDoc = {
         id: await nextId('followup'),
         lead_id: lead.id,

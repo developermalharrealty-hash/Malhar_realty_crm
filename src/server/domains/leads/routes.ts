@@ -1,5 +1,6 @@
 // ===========================================================================
-// Leads domain routes.
+// Leads domain routes: list, create, detail, edit, status, remarks, calls,
+// site visits, assignment and the automatic-distribution overview.
 // ===========================================================================
 import 'server-only'
 import { audit, authenticate, requireRole } from '../../core/auth'
@@ -7,13 +8,75 @@ import {
   Router, badRequest, conflict, escapeRegex, forbidden, intId, isValidEmail, json, normaliseMobile,
   requireIntId, str,
 } from '../../core/http'
-import { isIsoDate, istRangeToUtc, nowSql } from '../../core/time'
+import { isIsoDate, istDate, istRangeToUtc, normaliseClientDateTime, nowSql, parseSql } from '../../core/time'
 import { cols, nextId } from '../../db/mongo'
-import { LEAD_STATUSES, type LeadDoc, type LeadStatus } from '../../db/types'
+import {
+  CALL_OUTCOMES, CLOSED_STATUSES, LEAD_STATUSES, NOTE_REQUIRED_STATUSES, VISIT_CATEGORIES,
+  type CallOutcome, type FollowupDoc, type LeadDoc, type LeadStatus, type UserDoc, type VisitCategory,
+} from '../../db/types'
 import { loadLookups, userName } from '../catalog/lookups'
-import { notifyUsers } from '../notifications/service'
+import { notifyAdmins, notifyUsers } from '../notifications/service'
 import { presentFollowups } from '../followups/routes'
-import { addActivity, createLead, getAccessibleLead, leadScope, presentLead } from './service'
+import {
+  actionRequired, addActivity, assertCanClose, autoAssignedToday, completeDueFollowups, createLead,
+  distributionPool, getAccessibleLead, isClosed, leadScope, presentLead, touchLead,
+} from './service'
+
+const EMPTY_COUNTS = () => {
+  const c: Record<string, number> = { all: 0, visits: 0, untouched: 0 }
+  for (const s of LEAD_STATUSES) c[s] = 0
+  return c
+}
+
+/** Create a pending follow-up (shared by calls, visits and status changes). */
+async function scheduleFollowup(lead: LeadDoc, user: UserDoc, dueRaw: unknown, note: string) {
+  const dueAt = normaliseClientDateTime(dueRaw)
+  if (!dueAt) throw badRequest('Please choose a valid follow-up date and time.')
+  if (parseSql(dueAt)!.getTime() < Date.now() - 5 * 60 * 1000) throw badRequest('Follow-up time must be in the future.')
+  const c = await cols()
+  const doc: FollowupDoc = {
+    id: await nextId('followup'),
+    lead_id: lead.id,
+    assigned_to: lead.presales_owner_id && user.role === 'admin' ? lead.presales_owner_id : user.id,
+    due_at: dueAt,
+    note: note.slice(0, 1000),
+    status: 'pending',
+    outcome: null,
+    completed_at: null,
+    reminded_at: null,
+    created_by: user.id,
+    created_at: nowSql(),
+  }
+  await c.followups.insertOne({ ...doc })
+  await addActivity(lead.id, user, 'Followup', 'Follow-up scheduled', doc.note || null, { due_at: dueAt })
+  return doc
+}
+
+/** Change status with every side effect (sale record, follow-up cleanup). */
+async function applyStatus(lead: LeadDoc, user: UserDoc, to: LeadStatus, note: string | null, dealValue = 0) {
+  const c = await cols()
+  const now = nowSql()
+  await c.leads.updateOne({ id: lead.id }, { $set: { status: to, updated_at: now, last_action_at: now } })
+  await addActivity(lead.id, user, 'General', `Stage changed to ${to}`, note, { from: lead.status, to })
+  if (to === 'Win' || to === 'Lost') {
+    await c.sales.insertOne({
+      id: await nextId('sale'),
+      lead_id: lead.id,
+      outcome: to === 'Win' ? 'Won' : 'Lost',
+      // Deal values are confidential: only administrators record them.
+      deal_value: to === 'Win' && user.role === 'admin' ? Math.max(0, Number(dealValue) || 0) : 0,
+      notes: note || '',
+      sales_owner_id: lead.sales_owner_id || (user.role === 'sales' ? user.id : null),
+      recorded_by: user.id,
+      recorded_at: now,
+    })
+  }
+  if (CLOSED_STATUSES.includes(to)) {
+    // Closed leads should not keep nagging with reminders.
+    await c.followups.updateMany({ lead_id: lead.id, status: 'pending' }, { $set: { status: 'cancelled', outcome: `Lead closed as ${to}`, completed_at: now } })
+  }
+  return now
+}
 
 export function registerLeadRoutes(r: Router) {
   // ----- List ----------------------------------------------------------------
@@ -23,15 +86,19 @@ export function registerLeadRoutes(r: Router) {
     const c = await cols()
     const base = leadScope(user, q.get('pipeline_id'))
 
-    const [statusRows, sourceRows] = await Promise.all([
+    const [statusRows, sourceRows, visitCount, untouchedCount] = await Promise.all([
       c.leads.aggregate<{ _id: string; n: number }>([{ $match: base }, { $group: { _id: '$status', n: { $sum: 1 } } }]).toArray(),
       c.leads.aggregate<{ _id: number; n: number }>([{ $match: { ...base, source_id: { $ne: null } } }, { $group: { _id: '$source_id', n: { $sum: 1 } } }]).toArray(),
+      c.leads.countDocuments({ ...base, visit_count: { $gt: 0 } }),
+      c.leads.countDocuments({ ...base, status: 'New', last_action_at: { $in: [null] } }),
     ])
-    const counts: Record<string, number> = { all: 0, New: 0, Warm: 0, Cold: 0, Win: 0, Lost: 0 }
+    const counts = EMPTY_COUNTS()
     for (const row of statusRows) {
       counts[row._id] = row.n
       counts.all += row.n
     }
+    counts.visits = visitCount
+    counts.untouched = untouchedCount
 
     const and: Record<string, any>[] = [base]
     const search = str(q.get('search'), 100)
@@ -44,10 +111,14 @@ export function registerLeadRoutes(r: Router) {
     }
     const statuses = (q.get('status') || '').split(',').map((s) => s.trim()).filter((s) => LEAD_STATUSES.includes(s as LeadStatus))
     if (statuses.length) and.push({ status: { $in: statuses } })
-    for (const key of ['source_id', 'sub_source_id', 'presales_owner_id', 'sales_owner_id', 'project_id'] as const) {
+    if (q.get('visit') === '1') and.push({ visit_count: { $gt: 0 } })
+    if (q.get('untouched') === '1') and.push({ status: 'New', last_action_at: { $in: [null] } })
+    for (const key of ['source_id', 'presales_owner_id', 'sales_owner_id', 'project_id'] as const) {
       const v = intId(q.get(key))
       if (v) and.push({ [key]: v })
     }
+    const channel = q.get('channel')
+    if (channel && ['manual', 'meta', 'website', 'instagram_bio', 'facebook_bio'].includes(channel)) and.push({ channel })
     if (q.get('lead_code')) and.push({ lead_code: str(q.get('lead_code'), 20) })
     const df = q.get('date_from')
     const dt = q.get('date_to')
@@ -64,16 +135,19 @@ export function registerLeadRoutes(r: Router) {
       c.leads.find(filter, { projection: { _id: 0 } }).sort({ created_at: -1, id: -1 }).skip((page - 1) * limit).limit(limit).toArray(),
       loadLookups(),
     ])
+    const dueIds = new Set(
+      await c.followups.distinct('lead_id', { lead_id: { $in: docs.map((d) => d.id) }, status: 'pending', due_at: { $lte: nowSql() } })
+    )
 
     return json({
-      leads: docs.map((d) => presentLead(d as LeadDoc, lk)),
+      leads: docs.map((d) => ({ ...presentLead(d as LeadDoc, lk), followup_due: dueIds.has(d.id) })),
       total,
       page,
       limit,
       has_more: page * limit < total,
       counts,
       sources: sourceRows
-        .map((s) => ({ id: s._id, name: lk.sources.get(s._id)?.name || 'Other', count: s.n }))
+        .map((s) => ({ id: s._id, name: lk.sources.get(s._id)?.name || 'Other', icon: lk.sources.get(s._id)?.icon || 'other', count: s.n }))
         .sort((a, b) => b.count - a.count),
       pipeline_id: q.get('pipeline_id') === 'all' ? 'all' : Number(q.get('pipeline_id') || user.pipeline_id || 1),
     })
@@ -92,12 +166,29 @@ export function registerLeadRoutes(r: Router) {
     return json({ duplicate: { id: dup.id, lead_code: dup.lead_code, name: dup.name, owner: userName(lk, dup.presales_owner_id) } })
   })
 
+  // ----- Distribution overview (admin) ---------------------------------------
+  r.get('/leads/distribution', async (ctx) => {
+    const user = await authenticate(ctx.req)
+    requireRole(user, 'admin')
+    const c = await cols()
+    const pipelines = await c.pipelines.find({ active: true }, { projection: { _id: 0 } }).sort({ id: 1 }).toArray()
+    const out = []
+    for (const p of pipelines) {
+      const pool = await distributionPool(p.id)
+      const counts = await autoAssignedToday(pool.map((u) => u.id))
+      out.push({ pipeline_id: p.id, pipeline_name: p.name, members: pool.map((u) => ({ id: u.id, name: u.name, today: counts.get(u.id) || 0 })) })
+    }
+    const excluded = await c.users.find({ role: 'presales', active: true, receives_leads: false }, { projection: { _id: 0, id: 1, name: 1 } }).toArray()
+    return json({ date: istDate(), pipelines: out, excluded })
+  })
+
   // ----- Create --------------------------------------------------------------
   r.post('/leads', async (ctx) => {
     const user = await authenticate(ctx.req)
     if (user.role === 'sales') throw forbidden('Sales employees cannot create leads.')
     const b = ctx.body
     const input = { ...b }
+    if (!intId(input.source_id)) throw badRequest('Please choose where this lead came from.')
     if (user.role === 'presales') {
       // Presales users always own the leads they create, inside their pipeline.
       input.presales_owner_id = user.id
@@ -105,6 +196,7 @@ export function registerLeadRoutes(r: Router) {
     } else if (!input.pipeline_id) {
       input.pipeline_id = user.pipeline_id
     }
+    if (!(user.role === 'admin' && input.status === 'Win')) input.status = LEAD_STATUSES.includes(input.status) && !CLOSED_STATUSES.includes(input.status) ? input.status : 'New'
     const { lead } = await createLead(input, user, { channel: 'manual', autoAssign: !input.presales_owner_id })
     const lk = await loadLookups()
     return json({ lead: presentLead(lead, lk, { withMobile: true }) }, 201)
@@ -115,21 +207,33 @@ export function registerLeadRoutes(r: Router) {
     const user = await authenticate(ctx.req)
     const lead = await getAccessibleLead(user, requireIntId(ctx.params.id, 'lead id'))
     const c = await cols()
-    const [lk, fus, acts] = await Promise.all([
+    const [lk, fus, acts, visits, calls, required] = await Promise.all([
       loadLookups(),
       c.followups.find({ lead_id: lead.id }, { projection: { _id: 0 } }).sort({ due_at: -1 }).toArray(),
       c.activities.find({ lead_id: lead.id }, { projection: { _id: 0 } }).sort({ created_at: -1, id: -1 }).limit(300).toArray(),
+      c.visits.find({ lead_id: lead.id }, { projection: { _id: 0 } }).sort({ visited_at: -1 }).toArray(),
+      c.calls.find({ lead_id: lead.id }, { projection: { _id: 0 } }).sort({ created_at: -1 }).limit(50).toArray(),
+      actionRequired(user, lead),
     ])
     return json({
       lead: presentLead(lead, lk, { withMobile: true }),
       followups: presentFollowups(fus, new Map([[lead.id, lead]]), lk),
       activities: acts,
+      visits: visits.map((v) => ({
+        ...v,
+        projects: v.project_ids.map((pid) => lk.projects.get(pid)?.name || 'Project'),
+        created_by_name: userName(lk, v.created_by),
+      })),
+      calls: calls.map((x) => ({ ...x, user_name: userName(lk, x.user_id) })),
+      action_required: required,
       can: {
         edit: user.role === 'admin' || (user.role === 'presales' && lead.presales_owner_id === user.id),
         assign: user.role === 'admin',
         update_status: true,
         reveal_mobile: true,
-        record_sale: user.role === 'admin' || user.role === 'sales',
+        record_sale: user.role === 'admin',
+        booking: user.role === 'admin',
+        close_without_work: user.role === 'admin',
       },
     })
   })
@@ -167,10 +271,11 @@ export function registerLeadRoutes(r: Router) {
         changed.push('mobile')
       }
     }
-    for (const [key, colName] of [['source_id', 'sources'], ['sub_source_id', 'subSources'], ['project_id', 'projects']] as const) {
+    for (const [key, colName] of [['source_id', 'sources'], ['project_id', 'projects']] as const) {
       if (b[key] === undefined) continue
       const v = intId(b[key])
-      if (v && !(await (c[colName] as any).findOne({ id: v }))) throw badRequest(`Invalid ${key.replace('_id', '').replace('_', '-')}`)
+      if (v && !(await (c[colName] as any).findOne({ id: v }))) throw badRequest(`Invalid ${key.replace('_id', '')}`)
+      if (key === 'source_id' && !v) throw badRequest('Please choose where this lead came from.')
       if ((v || null) !== lead[key]) { (set as any)[key] = v || null; changed.push(key.replace('_id', '')) }
     }
     for (const [key, max] of [['requirements', 2000], ['property_interest', 500], ['remarks', 2000]] as const) {
@@ -197,28 +302,15 @@ export function registerLeadRoutes(r: Router) {
     if (!LEAD_STATUSES.includes(to)) throw badRequest('Invalid status')
     if (to === lead.status) throw badRequest(`Lead is already marked ${to}.`)
     const note = str(ctx.body.note || ctx.body.notes, 2000) || null
-    const c = await cols()
-    const now = nowSql()
-    await c.leads.updateOne({ id: lead.id }, { $set: { status: to, updated_at: now } })
-    await addActivity(lead.id, user, 'General', `Stage changed to ${to}`, note, { from: lead.status, to })
-
-    if (to === 'Win' || to === 'Lost') {
-      const dealValue = Math.max(0, Number(ctx.body.deal_value) || 0)
-      await c.sales.insertOne({
-        id: await nextId('sale'),
-        lead_id: lead.id,
-        outcome: to === 'Win' ? 'Won' : 'Lost',
-        deal_value: to === 'Win' ? dealValue : 0,
-        notes: note || '',
-        sales_owner_id: lead.sales_owner_id || (user.role === 'sales' ? user.id : null),
-        recorded_by: user.id,
-        recorded_at: now,
-      })
-      // Closed leads should not keep nagging with reminders.
-      await c.followups.updateMany({ lead_id: lead.id, status: 'pending' }, { $set: { status: 'cancelled', outcome: `Lead closed as ${to}`, completed_at: now } })
+    if (NOTE_REQUIRED_STATUSES.includes(to) && !note) throw badRequest(`Please write the reason for marking this lead ${to}.`)
+    if (CLOSED_STATUSES.includes(to)) await assertCanClose(user, lead)
+    if (isClosed(lead.status) && user.role !== 'admin') throw forbidden('This lead is closed. Ask an administrator to reopen it.')
+    const now = await applyStatus(lead, user, to, note, Number(ctx.body.deal_value) || 0)
+    if (ctx.body.next_followup_at && !CLOSED_STATUSES.includes(to)) {
+      await scheduleFollowup({ ...lead, status: to }, user, ctx.body.next_followup_at, str(ctx.body.followup_note, 1000) || `Follow up (${to})`)
     }
     const lk = await loadLookups()
-    return json({ lead: presentLead({ ...lead, status: to, updated_at: now }, lk, { withMobile: true }) })
+    return json({ lead: presentLead({ ...lead, status: to, updated_at: now, last_action_at: now }, lk, { withMobile: true }) })
   })
 
   // ----- Remarks -------------------------------------------------------------
@@ -227,10 +319,161 @@ export function registerLeadRoutes(r: Router) {
     const lead = await getAccessibleLead(user, requireIntId(ctx.params.id, 'lead id'))
     const remark = str(ctx.body.remark, 2000)
     if (!remark) throw badRequest('Remark is required')
-    const c = await cols()
-    await c.leads.updateOne({ id: lead.id }, { $set: { remarks: remark, updated_at: nowSql() } })
+    await touchLead(lead.id, { remarks: remark })
     await addActivity(lead.id, user, 'Remark', 'Remark added', remark)
     return json({ ok: true })
+  })
+
+  // ----- Call log --------------------------------------------------------------
+  r.post('/leads/:id/calls', async (ctx) => {
+    const user = await authenticate(ctx.req)
+    const lead = await getAccessibleLead(user, requireIntId(ctx.params.id, 'lead id'))
+    const outcome = String(ctx.body.outcome || '') as CallOutcome
+    if (!CALL_OUTCOMES.includes(outcome)) throw badRequest('Choose how the call went.')
+    const note = str(ctx.body.note, 1000)
+    if (isClosed(lead.status) && user.role !== 'admin') throw badRequest(`This lead is closed (${lead.status}).`)
+
+    // Status: explicit choice wins; otherwise unanswered calls move fresh leads along.
+    let to = String(ctx.body.status || '') as LeadStatus
+    if (!LEAD_STATUSES.includes(to) || to === lead.status) {
+      to = '' as LeadStatus
+      if (['Ringing', 'Busy', 'Switched Off'].includes(outcome) && ['New', 'Ringing'].includes(lead.status)) to = 'Ringing'
+      if (['Out of Service', 'Wrong Number'].includes(outcome) && ['New', 'Ringing', 'Out of Service'].includes(lead.status)) to = 'Out of Service'
+      if (to === lead.status) to = '' as LeadStatus
+    }
+    if (to && NOTE_REQUIRED_STATUSES.includes(to) && !note) throw badRequest(`Please write the reason for marking this lead ${to}.`)
+    if (ctx.body.next_followup_at && !(to && CLOSED_STATUSES.includes(to))) {
+      const due = normaliseClientDateTime(ctx.body.next_followup_at)
+      if (!due || parseSql(due)!.getTime() < Date.now() - 5 * 60 * 1000) throw badRequest('Follow-up time must be in the future.')
+    }
+
+    const c = await cols()
+    const now = nowSql()
+    await c.calls.insertOne({ id: await nextId('call'), lead_id: lead.id, user_id: user.id, outcome, note, created_at: now })
+    await addActivity(lead.id, user, 'Call', `Call · ${outcome}`, note || null, { outcome })
+    await completeDueFollowups(lead.id, user, `Call · ${outcome}${note ? ' — ' + note : ''}`)
+    await touchLead(lead.id, { last_call_at: now, last_call_outcome: outcome })
+    const fresh = { ...lead, last_call_at: now, last_call_outcome: outcome, last_action_at: now }
+    if (to) {
+      // The call itself counts as work, so closing right after a call is allowed.
+      if (CLOSED_STATUSES.includes(to)) await assertCanClose(user, fresh)
+      await applyStatus(fresh, user, to, note || null)
+      fresh.status = to
+    }
+    if (ctx.body.next_followup_at && !isClosed(fresh.status)) {
+      await scheduleFollowup(fresh, user, ctx.body.next_followup_at, str(ctx.body.followup_note, 1000) || `Call back (${outcome})`)
+    }
+    const lk = await loadLookups()
+    return json({ lead: presentLead(fresh, lk, { withMobile: true }) }, 201)
+  })
+
+  // ----- Site visit ("Visit Done") ---------------------------------------------
+  r.post('/leads/:id/visits', async (ctx) => {
+    const user = await authenticate(ctx.req)
+    const lead = await getAccessibleLead(user, requireIntId(ctx.params.id, 'lead id'))
+    if (isClosed(lead.status)) throw badRequest(`This lead is closed (${lead.status}).`)
+    const category = String(ctx.body.category || '') as VisitCategory
+    if (!VISIT_CATEGORIES.includes(category)) throw badRequest('Choose the visit category (Hot, Warm, Cold or Follow-up).')
+    const c = await cols()
+    const rawIds: unknown[] = Array.isArray(ctx.body.project_ids) ? ctx.body.project_ids : []
+    const projectIds = Array.from(new Set(rawIds.map((x) => intId(x)).filter((x): x is number => !!x)))
+    if (!projectIds.length) throw badRequest('Select at least one project shown to the customer.')
+    const found = await c.projects.countDocuments({ id: { $in: projectIds } })
+    if (found !== projectIds.length) throw badRequest('One of the selected projects no longer exists.')
+    const remark = str(ctx.body.remark, 2000)
+    let visitedAt = nowSql()
+    if (ctx.body.visited_at) {
+      const v = normaliseClientDateTime(ctx.body.visited_at)
+      if (!v) throw badRequest('Invalid visit date.')
+      if (parseSql(v)!.getTime() > Date.now() + 5 * 60 * 1000) throw badRequest('Visit time cannot be in the future.')
+      visitedAt = v
+    }
+    if (category === 'Follow-up' && !ctx.body.next_followup_at) throw badRequest('Choose the next follow-up date for a Follow-up visit.')
+
+    const now = nowSql()
+    const visit = {
+      id: await nextId('visit'),
+      lead_id: lead.id,
+      visited_at: visitedAt,
+      project_ids: projectIds,
+      category,
+      remark,
+      next_followup_at: null as string | null,
+      created_by: user.id,
+      created_at: now,
+    }
+    const lk = await loadLookups()
+    const projectNames = projectIds.map((pid) => lk.projects.get(pid)?.name || 'Project')
+    await addActivity(lead.id, user, 'Visit', `Site visit · ${category}`, [`Projects shown: ${projectNames.join(', ')}`, remark].filter(Boolean).join('\n'), { category, project_ids: projectIds })
+    await completeDueFollowups(lead.id, user, `Site visit done · ${category}`)
+
+    const mapped: Partial<Record<VisitCategory, LeadStatus>> = { 'Hot Visit': 'Hot', 'Warm Visit': 'Warm', 'Cold Visit': 'Cold' }
+    const to = mapped[category]
+    const set: Partial<LeadDoc> = { last_visit_at: visitedAt, last_visit_category: category }
+    if (!lead.project_id) set.project_id = projectIds[0]
+    await touchLead(lead.id, set, { $inc: { visit_count: 1 } })
+    const fresh: LeadDoc = { ...lead, ...set, visit_count: (lead.visit_count || 0) + 1, last_action_at: now }
+    if (to && to !== lead.status) {
+      await applyStatus(fresh, user, to, `After site visit (${category})`)
+      fresh.status = to
+    }
+    if (ctx.body.next_followup_at) {
+      const fu = await scheduleFollowup(fresh, user, ctx.body.next_followup_at, str(ctx.body.followup_note, 1000) || `Follow up after site visit (${category})`)
+      visit.next_followup_at = fu.due_at
+    }
+    await c.visits.insertOne({ ...visit })
+
+    const body = `#${lead.lead_code} · ${category} · ${projectNames.join(', ')} · by ${user.name}`
+    await notifyAdmins({ type: 'visit', title: `Site visit done: ${lead.name}`, body, lead_id: lead.id }, user.id)
+    if (lead.sales_owner_id && lead.sales_owner_id !== user.id) {
+      await notifyUsers([lead.sales_owner_id], { type: 'visit', title: `Site visit done: ${lead.name}`, body, lead_id: lead.id })
+    }
+    return json({ visit: { ...visit, projects: projectNames }, lead: presentLead(fresh, lk, { withMobile: true }) }, 201)
+  })
+
+  // ----- Visits list ("Visit Done" section) -------------------------------------
+  r.get('/visits', async (ctx) => {
+    const user = await authenticate(ctx.req)
+    const q = ctx.query
+    const c = await cols()
+    const scope = leadScope(user, q.get('pipeline_id'))
+    const filter: Record<string, any> = {}
+    if (Object.keys(scope).length) {
+      const ids = await c.leads.find(scope, { projection: { _id: 0, id: 1 } }).map((l) => l.id).toArray()
+      filter.lead_id = { $in: ids }
+    }
+    const cat = q.get('category')
+    const pid = intId(q.get('project_id'))
+    if (pid) filter.project_ids = pid
+    const df = q.get('date_from')
+    const dt = q.get('date_to')
+    if (isIsoDate(df) || isIsoDate(dt)) {
+      const range = istRangeToUtc(isIsoDate(df) ? df : '2000-01-01', isIsoDate(dt) ? dt : '2999-12-31')
+      filter.visited_at = { $gte: range.start, $lt: range.end }
+    }
+    const listFilter = cat && VISIT_CATEGORIES.includes(cat as VisitCategory) ? { ...filter, category: cat } : filter
+    const [list, catRows, lk] = await Promise.all([
+      c.visits.find(listFilter, { projection: { _id: 0 } }).sort({ visited_at: -1 }).limit(300).toArray(),
+      c.visits.aggregate<{ _id: string; n: number }>([{ $match: filter }, { $group: { _id: '$category', n: { $sum: 1 } } }]).toArray(),
+      loadLookups(),
+    ])
+    const leads = await c.leads.find({ id: { $in: list.map((v) => v.lead_id) } }, { projection: { _id: 0 } }).toArray()
+    const lm = new Map(leads.map((l) => [l.id, l as LeadDoc]))
+    const counts: Record<string, number> = { all: 0 }
+    for (const k of VISIT_CATEGORIES) counts[k] = 0
+    for (const row of catRows) { counts[row._id] = row.n; counts.all += row.n }
+    return json({
+      counts,
+      visits: list.map((v) => {
+        const l = lm.get(v.lead_id)
+        return {
+          ...v,
+          projects: v.project_ids.map((x) => lk.projects.get(x)?.name || 'Project'),
+          created_by_name: userName(lk, v.created_by),
+          lead: l ? { id: l.id, name: l.name, lead_code: l.lead_code, status: l.status, avatar_color: l.avatar_color, owner: userName(lk, l.presales_owner_id) } : null,
+        }
+      }),
+    })
   })
 
   // ----- Assignment (admin) --------------------------------------------------
@@ -262,6 +505,10 @@ export function registerLeadRoutes(r: Router) {
     }
     if (!notes.length) return json({ lead: presentLead(lead, lk, { withMobile: true }) })
     set.updated_at = nowSql()
+    if (set.presales_owner_id !== undefined) {
+      set.assigned_via = set.presales_owner_id ? 'manual' : null
+      set.assigned_at = set.presales_owner_id ? set.updated_at : null
+    }
     await c.leads.updateOne({ id: lead.id }, { $set: set })
     // Move pending follow-ups owned by the previous presales owner.
     if (set.presales_owner_id && lead.presales_owner_id) {

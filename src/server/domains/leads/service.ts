@@ -1,13 +1,17 @@
 // ===========================================================================
 // Leads domain service — the single place where leads are created, scoped,
-// presented and logged. Used by manual entry AND the Meta integration so both
-// paths share the same validation, duplicate protection and assignment.
+// presented, distributed and logged. Used by manual entry, Meta Lead Ads and
+// the website / bio forms so every path shares the same validation, duplicate
+// protection and fair assignment.
 // ===========================================================================
 import 'server-only'
 import { badRequest, conflict, forbidden, isValidEmail, normaliseMobile, notFound, str } from '../../core/http'
-import { nowSql } from '../../core/time'
+import { istDate, istRangeToUtc, nowSql } from '../../core/time'
 import { cols, nextId } from '../../db/mongo'
-import { LEAD_STATUSES, type ActivityDoc, type LeadDoc, type LeadMetaInfo, type LeadStatus, type UserDoc } from '../../db/types'
+import {
+  CHANNEL_LABELS, CLOSED_STATUSES, LEAD_STATUSES,
+  type ActivityDoc, type LeadChannel, type LeadDoc, type LeadMetaInfo, type LeadStatus, type UserDoc,
+} from '../../db/types'
 import { loadLookups, userName, type Lookups } from '../catalog/lookups'
 import { notifyAdmins, notifyUsers } from '../notifications/service'
 
@@ -25,12 +29,15 @@ export function maskMobile(mobile: string): string {
   return 'X'.repeat(Math.max(0, d.length - 2)) + d.slice(-2)
 }
 
+export const isClosed = (status: LeadStatus) => CLOSED_STATUSES.includes(status)
+
 type Actor = Pick<UserDoc, 'id' | 'name'> | null
 
 // ---------------------------------------------------------------------------
 // Presentation
 // ---------------------------------------------------------------------------
 export function presentLead(l: LeadDoc, lk: Lookups, opts: { withMobile?: boolean } = {}) {
+  const src = l.source_id ? lk.sources.get(l.source_id) : null
   const out: Record<string, any> = {
     id: l.id,
     lead_code: l.lead_code,
@@ -39,9 +46,8 @@ export function presentLead(l: LeadDoc, lk: Lookups, opts: { withMobile?: boolea
     status: l.status,
     avatar_color: l.avatar_color,
     source_id: l.source_id,
-    source_name: l.source_id ? lk.sources.get(l.source_id)?.name || null : null,
-    sub_source_id: l.sub_source_id,
-    sub_source_name: l.sub_source_id ? lk.subSources.get(l.sub_source_id)?.name || null : null,
+    source_name: src?.name || null,
+    source_icon: src?.icon || (l.channel !== 'manual' ? l.channel : null),
     project_id: l.project_id,
     project_name: l.project_id ? lk.projects.get(l.project_id)?.name || null : null,
     presales_owner_id: l.presales_owner_id,
@@ -54,6 +60,15 @@ export function presentLead(l: LeadDoc, lk: Lookups, opts: { withMobile?: boolea
     pipeline_id: l.pipeline_id,
     pipeline_name: lk.pipelines.get(l.pipeline_id)?.name || null,
     channel: l.channel,
+    channel_label: CHANNEL_LABELS[l.channel] || 'Manual entry',
+    visit_count: l.visit_count || 0,
+    last_visit_at: l.last_visit_at || null,
+    last_visit_category: l.last_visit_category || null,
+    last_call_at: l.last_call_at || null,
+    last_call_outcome: l.last_call_outcome || null,
+    last_action_at: l.last_action_at || null,
+    assigned_via: l.assigned_via || null,
+    untouched: !isClosed(l.status) && l.status === 'New' && !l.last_action_at,
     created_at: l.created_at,
     updated_at: l.updated_at,
     mobile_masked: maskMobile(l.mobile),
@@ -69,6 +84,7 @@ export function presentLead(l: LeadDoc, lk: Lookups, opts: { withMobile?: boolea
       field_data: l.meta.field_data,
     }
   }
+  if (l.form_info) out.form_info = l.form_info
   if (opts.withMobile) out.mobile = l.mobile
   return out
 }
@@ -101,6 +117,12 @@ export function canAccessLead(user: UserDoc, lead: LeadDoc): boolean {
   return lead.pipeline_id === user.pipeline_id || lead.sales_owner_id === user.id
 }
 
+/** The person expected to work the lead right now (not admins browsing). */
+export function isWorkingOwner(user: UserDoc, lead: LeadDoc): boolean {
+  if (user.role === 'admin') return false
+  return lead.presales_owner_id === user.id || lead.sales_owner_id === user.id
+}
+
 export async function getAccessibleLead(user: UserDoc, id: number): Promise<LeadDoc> {
   const { leads } = await cols()
   const lead = await leads.findOne({ id }, { projection: { _id: 0 } })
@@ -110,7 +132,7 @@ export async function getAccessibleLead(user: UserDoc, id: number): Promise<Lead
 }
 
 // ---------------------------------------------------------------------------
-// Activity timeline
+// Activity timeline + "someone worked this lead"
 // ---------------------------------------------------------------------------
 export async function addActivity(
   leadId: number,
@@ -136,16 +158,92 @@ export async function addActivity(
   return doc
 }
 
-// ---------------------------------------------------------------------------
-// Assignment — round-robin across active presales employees of a pipeline.
-// ---------------------------------------------------------------------------
-export async function pickRoundRobinOwner(pipelineId: number): Promise<number | null> {
+/** Record that the lead was actioned (clears "untouched" / action-required). */
+export async function touchLead(leadId: number, set: Partial<LeadDoc> = {}, extra: Record<string, any> = {}) {
+  const { leads } = await cols()
+  const now = nowSql()
+  await leads.updateOne({ id: leadId }, { $set: { ...set, last_action_at: now, updated_at: now }, ...extra })
+  return now
+}
+
+/**
+ * Complete every pending follow-up on the lead that is already due — used when
+ * a call or site visit is logged, so "call the customer" reminders close
+ * themselves with the real outcome.
+ */
+export async function completeDueFollowups(leadId: number, actor: Actor, outcome: string) {
   const c = await cols()
-  let pool = await c.users.find({ role: 'presales', active: true, pipeline_id: pipelineId }, { projection: { id: 1 } }).sort({ id: 1 }).toArray()
-  if (!pool.length) pool = await c.users.find({ role: 'presales', active: true }, { projection: { id: 1 } }).sort({ id: 1 }).toArray()
+  const now = nowSql()
+  const due = await c.followups.find({ lead_id: leadId, status: 'pending', due_at: { $lte: now } }, { projection: { _id: 0, id: 1 } }).toArray()
+  if (!due.length) return 0
+  await c.followups.updateMany({ id: { $in: due.map((d) => d.id) }, status: 'pending' }, { $set: { status: 'done', outcome: outcome.slice(0, 1000), completed_at: now } })
+  await addActivity(leadId, actor, 'Followup', due.length === 1 ? 'Follow-up completed' : `${due.length} follow-ups completed`, outcome)
+  return due.length
+}
+
+/** Is the owner required to act before leaving the lead? */
+export async function actionRequired(user: UserDoc, lead: LeadDoc) {
+  if (!isWorkingOwner(user, lead) || isClosed(lead.status)) return null
+  const { followups } = await cols()
+  const due = await followups.findOne({ lead_id: lead.id, status: 'pending', due_at: { $lte: nowSql() } }, { sort: { due_at: 1 }, projection: { _id: 0 } })
+  if (due) return { reason: 'followup_due' as const, followup_id: due.id, due_at: due.due_at, note: due.note }
+  if (lead.status === 'New' && !lead.last_action_at) return { reason: 'new_lead' as const }
+  return null
+}
+
+/**
+ * Closing rules (Win / Lost / Not Searching) for employees:
+ *  1. someone must have actually worked the lead (a call, a visit or a completed follow-up);
+ *  2. a follow-up that is already due must be updated first.
+ * Administrators may override.
+ */
+export async function assertCanClose(user: UserDoc, lead: LeadDoc) {
+  if (user.role === 'admin') return
+  const c = await cols()
+  const due = await c.followups.countDocuments({ lead_id: lead.id, status: 'pending', due_at: { $lte: nowSql() } })
+  if (due) throw badRequest('A follow-up on this lead is due. Update the follow-up (mark it done with the outcome) before closing the lead.')
+  if (lead.last_call_at || (lead.visit_count || 0) > 0) return
+  const worked = await c.followups.countDocuments({ lead_id: lead.id, status: 'done' })
+  if (!worked) throw badRequest('Log at least one call, site visit or completed follow-up before closing this lead.')
+}
+
+// ---------------------------------------------------------------------------
+// Automatic distribution — every new lead goes to the eligible presales
+// employee who has received the FEWEST auto-assigned leads today (IST), no
+// matter which platform it came from. Ties rotate, so 3 leads across 3 people
+// always end up 1-1-1.
+// ---------------------------------------------------------------------------
+export async function distributionPool(pipelineId: number) {
+  const c = await cols()
+  const base = { role: 'presales' as const, active: true, receives_leads: { $ne: false } }
+  let pool = await c.users.find({ ...base, pipeline_id: pipelineId }, { projection: { _id: 0, id: 1, name: 1 } }).sort({ id: 1 }).toArray()
+  if (!pool.length) pool = await c.users.find(base, { projection: { _id: 0, id: 1, name: 1 } }).sort({ id: 1 }).toArray()
+  return pool
+}
+
+export async function autoAssignedToday(userIds: number[]): Promise<Map<number, number>> {
+  const c = await cols()
+  const t = istDate()
+  const { start, end } = istRangeToUtc(t, t)
+  const rows = await c.leads
+    .aggregate<{ _id: number; n: number }>([
+      { $match: { presales_owner_id: { $in: userIds }, assigned_via: 'auto', assigned_at: { $gte: start, $lt: end } } },
+      { $group: { _id: '$presales_owner_id', n: { $sum: 1 } } },
+    ])
+    .toArray()
+  return new Map(rows.map((r) => [r._id, r.n]))
+}
+
+export async function pickDistributedOwner(pipelineId: number): Promise<number | null> {
+  const c = await cols()
+  const pool = await distributionPool(pipelineId)
   if (!pool.length) return null
+  const counts = await autoAssignedToday(pool.map((u) => u.id))
+  const min = Math.min(...pool.map((u) => counts.get(u.id) || 0))
+  const tied = pool.filter((u) => (counts.get(u.id) || 0) === min)
+  // A shared rotating counter breaks ties, so simultaneous leads spread out.
   const res = await c.counters.findOneAndUpdate({ _id: `rr:${pipelineId}` }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' })
-  return pool[(res!.seq - 1) % pool.length].id
+  return tied[(res!.seq - 1) % tied.length].id
 }
 
 // ---------------------------------------------------------------------------
@@ -157,7 +255,6 @@ export interface CreateLeadInput {
   email?: unknown
   status?: unknown
   source_id?: unknown
-  sub_source_id?: unknown
   project_id?: unknown
   presales_owner_id?: unknown
   sales_owner_id?: unknown
@@ -168,9 +265,10 @@ export interface CreateLeadInput {
 }
 
 export interface CreateLeadOptions {
-  channel: LeadDoc['channel']
+  channel: LeadChannel
   meta?: LeadMetaInfo | null
-  /** When true, auto-assign a presales owner if none given (Meta leads). */
+  form_info?: LeadDoc['form_info']
+  /** When true, distribute to a presales owner if none given. */
   autoAssign?: boolean
   /** On a duplicate mobile, return the existing lead instead of throwing. */
   returnExistingOnDuplicate?: boolean
@@ -181,7 +279,7 @@ export interface CreateLeadResult {
   created: boolean
 }
 
-async function resolveRef(colName: 'sources' | 'subSources' | 'projects', v: unknown): Promise<number | null> {
+async function resolveRef(colName: 'sources' | 'projects', v: unknown): Promise<number | null> {
   if (v === null || v === undefined || v === '') return null
   const id = Number(v)
   if (!Number.isInteger(id) || id <= 0) return null
@@ -199,9 +297,18 @@ async function resolveUser(v: unknown): Promise<number | null> {
   return u ? id : null
 }
 
+const CHANNEL_NOTIFY: Record<LeadChannel, { type: 'lead_new' | 'meta_lead' | 'form_lead'; label: string }> = {
+  manual: { type: 'lead_new', label: 'New lead' },
+  meta: { type: 'meta_lead', label: 'Meta lead' },
+  website: { type: 'form_lead', label: 'Website lead' },
+  instagram_bio: { type: 'form_lead', label: 'Instagram lead' },
+  facebook_bio: { type: 'form_lead', label: 'Facebook lead' },
+}
+
 export async function createLead(input: CreateLeadInput, actor: Actor, opts: CreateLeadOptions): Promise<CreateLeadResult> {
   const c = await cols()
-  const name = str(input.name, 120) || (opts.channel === 'meta' ? 'Facebook Lead' : '')
+  const fallbackName = opts.channel === 'manual' ? '' : `${CHANNEL_LABELS[opts.channel]} lead`
+  const name = str(input.name, 120) || fallbackName
   const mobile = str(input.mobile, 30)
   const mobileNorm = normaliseMobile(mobile)
   const email = str(input.email, 160)
@@ -228,7 +335,11 @@ export async function createLead(input: CreateLeadInput, actor: Actor, opts: Cre
   }
 
   let presalesOwner = await resolveUser(input.presales_owner_id)
-  if (!presalesOwner && opts.autoAssign) presalesOwner = await pickRoundRobinOwner(pipelineId)
+  let assignedVia: LeadDoc['assigned_via'] = presalesOwner ? (actor && presalesOwner === actor.id ? 'self' : 'manual') : null
+  if (!presalesOwner && opts.autoAssign) {
+    presalesOwner = await pickDistributedOwner(pipelineId)
+    if (presalesOwner) assignedVia = 'auto'
+  }
   const salesOwner = await resolveUser(input.sales_owner_id)
 
   const id = await nextId('lead')
@@ -243,7 +354,7 @@ export async function createLead(input: CreateLeadInput, actor: Actor, opts: Cre
     status,
     avatar_color: pickAvatarColor(id),
     source_id: await resolveRef('sources', input.source_id),
-    sub_source_id: await resolveRef('subSources', input.sub_source_id),
+    sub_source_id: null,
     project_id: await resolveRef('projects', input.project_id),
     presales_owner_id: presalesOwner,
     sales_owner_id: salesOwner,
@@ -253,6 +364,11 @@ export async function createLead(input: CreateLeadInput, actor: Actor, opts: Cre
     pipeline_id: pipelineId,
     channel: opts.channel,
     meta: opts.meta || null,
+    form_info: opts.form_info || null,
+    visit_count: 0,
+    last_action_at: null,
+    assigned_via: assignedVia,
+    assigned_at: presalesOwner ? now : null,
     created_by: actor ? actor.id : null,
     created_at: now,
     updated_at: now,
@@ -272,37 +388,58 @@ export async function createLead(input: CreateLeadInput, actor: Actor, opts: Cre
     throw e
   }
 
+  const lk = await loadLookups()
+  const srcName = lead.source_id ? lk.sources.get(lead.source_id)?.name : null
+  const ownerName = userName(lk, lead.presales_owner_id)
   await addActivity(
     id,
     actor,
-    opts.channel === 'meta' ? 'Integration' : 'General',
-    opts.channel === 'meta' ? 'Lead received from Meta Lead Ads' : 'Lead created',
-    lead.remarks || (opts.meta?.form_name ? `Form: ${opts.meta.form_name}` : null)
+    opts.channel === 'manual' ? 'General' : 'Integration',
+    opts.channel === 'manual' ? 'Lead created' : `Lead received from ${CHANNEL_LABELS[opts.channel]}`,
+    [
+      srcName && `Source: ${srcName}`,
+      opts.meta?.form_name && `Form: ${opts.meta.form_name}`,
+      opts.form_info?.message && `Message: ${opts.form_info.message}`,
+      lead.remarks && opts.channel === 'manual' ? lead.remarks : null,
+      assignedVia === 'auto' && ownerName ? `Auto-assigned to ${ownerName} (equal distribution)` : null,
+    ].filter(Boolean).join('\n') || null
   )
 
   // Notifications (never block lead creation)
-  const lk = await loadLookups()
-  const srcName = lead.source_id ? lk.sources.get(lead.source_id)?.name : null
   const projName = lead.project_id ? lk.projects.get(lead.project_id)?.name : null
   const desc = [srcName, projName].filter(Boolean).join(' · ') || 'New enquiry'
   const actorId = actor ? actor.id : null
+  const n = CHANNEL_NOTIFY[opts.channel]
   if (lead.presales_owner_id && lead.presales_owner_id !== actorId) {
     await notifyUsers([lead.presales_owner_id], {
-      type: opts.channel === 'meta' ? 'meta_lead' : 'lead_assigned',
+      type: opts.channel === 'manual' ? 'lead_assigned' : n.type,
       title: `New lead assigned: ${lead.name}`,
-      body: `#${lead.lead_code} · ${desc}`,
+      body: `#${lead.lead_code} · ${desc} · call now`,
       lead_id: id,
     })
   }
   await notifyAdmins(
     {
-      type: opts.channel === 'meta' ? 'meta_lead' : 'lead_new',
-      title: opts.channel === 'meta' ? `Meta lead: ${lead.name}` : `New lead: ${lead.name}`,
-      body: `#${lead.lead_code} · ${desc}${lead.presales_owner_id ? ' · ' + (userName(lk, lead.presales_owner_id) || '') : ' · Unassigned'}`,
+      type: n.type,
+      title: `${n.label}: ${lead.name}`,
+      body: `#${lead.lead_code} · ${desc} · ${ownerName ? (assignedVia === 'auto' ? 'auto → ' : '') + ownerName : 'Unassigned'}`,
       lead_id: id,
     },
     actorId
   )
 
   return { lead, created: true }
+}
+
+/** Same person enquired again through a form / ad: log it and alert the owners. */
+export async function recordReEnquiry(lead: LeadDoc, channel: LeadChannel, detail: string | null) {
+  const c = await cols()
+  await addActivity(lead.id, null, 'Integration', `Re-enquiry received from ${CHANNEL_LABELS[channel]}`, detail)
+  await c.leads.updateOne({ id: lead.id }, { $set: { updated_at: nowSql() } })
+  await notifyUsers([lead.presales_owner_id, lead.sales_owner_id], {
+    type: channel === 'meta' ? 'meta_lead' : 'form_lead',
+    title: `Re-enquiry: ${lead.name}`,
+    body: `#${lead.lead_code} enquired again via ${CHANNEL_LABELS[channel]}`,
+    lead_id: lead.id,
+  })
 }
