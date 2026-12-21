@@ -51,6 +51,7 @@ const PATHS = {
   checkCircle: '<circle cx="12" cy="12" r="9"/><polyline points="8 12.5 11 15.5 16.5 9.5"/>',
   xCircle: '<circle cx="12" cy="12" r="9"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/>',
   eye: '<path d="M1.5 12S5.5 4.5 12 4.5 22.5 12 22.5 12 18.5 19.5 12 19.5 1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M10.6 5.1A9.9 9.9 0 0 1 12 5c6.5 0 10.5 7 10.5 7a17.6 17.6 0 0 1-3.2 4"/><path d="M6.6 6.6C3.6 8.5 1.5 12 1.5 12s4 7 10.5 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><line x1="2" y1="2" x2="22" y2="22"/>',
   inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.5 5.5 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.5A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.5z"/>',
   whatsapp: '<path d="M20.5 11.6a8.4 8.4 0 0 1-12.4 7.4L3 20.5l1.6-4.9A8.4 8.4 0 1 1 20.5 11.6z"/><path d="M8.7 8.3c.2-.1.6-.2.9.1.3.4.7 1.1.8 1.4.1.4 0 .7-.2.9l-.5.6c.5 1.1 1.5 2.1 2.6 2.6l.6-.4c.2-.2.5-.3.9-.2.4.2 1.1.6 1.4.9.2.3.2.7-.1 1-.4.6-1.3.9-2 .8-3.2-.5-6.1-3.4-6.6-6.6-.1-.8.2-1.6.8-2z" fill="currentColor" stroke="none"/>'
 }
@@ -58,6 +59,54 @@ const PATHS = {
 export function icon(name, size = 18, strokeWidth = 2) {
   const p = PATHS[name] || PATHS.info
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`
+}
+
+// ---------------------------------------------------------------------------
+// Password fields: every <input type="password"> automatically gets an
+// eye button to show / hide what was typed (login, employee, Meta, account…).
+// ---------------------------------------------------------------------------
+function enhancePassword(input) {
+  if (input.dataset.pw) return
+  input.dataset.pw = '1'
+  const wrap = document.createElement('span')
+  wrap.className = 'pw-wrap'
+  input.parentNode.insertBefore(wrap, input)
+  wrap.appendChild(input)
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'pw-toggle'
+  btn.setAttribute('aria-label', 'Show password')
+  btn.title = 'Show password'
+  btn.innerHTML = icon('eye', 18)
+  btn.addEventListener('click', () => {
+    const show = input.type === 'password'
+    input.type = show ? 'text' : 'password'
+    btn.innerHTML = icon(show ? 'eyeOff' : 'eye', 18)
+    btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password')
+    btn.title = show ? 'Hide password' : 'Show password'
+    btn.setAttribute('aria-pressed', show ? 'true' : 'false')
+    input.focus({ preventScroll: true })
+    const end = input.value.length
+    try { input.setSelectionRange(end, end) } catch (e) { /* ignore */ }
+  })
+  wrap.appendChild(btn)
+}
+
+function enhanceAll(root) {
+  if (!root || !root.querySelectorAll) return
+  if (root.matches && root.matches('input[type="password"]')) enhancePassword(root)
+  root.querySelectorAll('input[type="password"]:not([data-pw])').forEach(enhancePassword)
+}
+
+if (typeof window !== 'undefined' && typeof MutationObserver !== 'undefined') {
+  const start = () => {
+    enhanceAll(document.body)
+    new MutationObserver((muts) => {
+      for (const m of muts) m.addedNodes.forEach((n) => n.nodeType === 1 && enhanceAll(n))
+    }).observe(document.body, { childList: true, subtree: true })
+  }
+  if (document.body) start()
+  else document.addEventListener('DOMContentLoaded', start)
 }
 
 // ---------------------------------------------------------------------------

@@ -1655,3 +1655,17 @@ button.row-card { text-align: left; width: 100%; }
 .ex-ds-main b { font-size: 13px; color: var(--ink); }
 .ex-ds-main span { font-size: 11px; color: var(--muted); }
 .ex-count { font-size: 12px; font-weight: 800; color: var(--brand); min-width: 34px; text-align: right; }
+
+/* Show / hide password eye button */
+.pw-wrap { position: relative; display: block; }
+.pw-wrap > .input { padding-right: 48px; }
+.pw-toggle {
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%);
+  width: 38px; height: 38px; border-radius: 10px; border: 0; background: transparent;
+  display: grid; place-items: center; color: var(--muted); cursor: pointer;
+}
+.pw-toggle:hover { color: var(--brand); background: var(--brand-soft); }
+.pw-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.pw-toggle[aria-pressed="true"] { color: var(--brand); }
+/* hide Edge/IE built-in reveal button so there is only one eye */
+input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display: none; }
