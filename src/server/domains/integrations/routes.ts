@@ -1,5 +1,5 @@
 // ===========================================================================
-// Integrations domain (admin): Meta Lead Ads connection management.
+// Integrations domain (admin): Meta Lead Ads + website / bio lead forms.
 // ===========================================================================
 import 'server-only'
 import { audit, authenticate, requireRole } from '../../core/auth'
@@ -8,6 +8,7 @@ import { cols } from '../../db/mongo'
 import {
   checkMetaConnection, connectMeta, disconnectMeta, presentMetaSettings, setFormProjects, subscribePage, syncRecentLeads,
 } from './meta/service'
+import { isFormChannel, presentForms, updateFormChannel } from './forms/service'
 
 function metaFail(e: any): never {
   throw new HttpError(400, e?.message || 'Meta request failed')
@@ -17,7 +18,7 @@ export function registerIntegrationRoutes(r: Router) {
   r.get('/admin/integrations', async (ctx) => {
     const me = await authenticate(ctx.req)
     requireRole(me, 'admin')
-    const meta = await presentMetaSettings()
+    const [meta, forms] = await Promise.all([presentMetaSettings(), presentForms(ctx.req)])
     return json({
       integrations: [
         {
@@ -29,8 +30,26 @@ export function registerIntegrationRoutes(r: Router) {
           page_name: meta.page_name,
           error: meta.status?.ok === false ? meta.status.error : null,
         },
+        ...forms.map((f) => ({ key: f.channel, name: f.label, connected: f.enabled, configured: true, leads: f.leads })),
       ],
     })
+  })
+
+  r.get('/admin/integrations/forms', async (ctx) => {
+    const me = await authenticate(ctx.req)
+    requireRole(me, 'admin')
+    return json({ forms: await presentForms(ctx.req) })
+  })
+
+  r.post('/admin/integrations/forms/:channel', async (ctx) => {
+    const me = await authenticate(ctx.req)
+    requireRole(me, 'admin')
+    const ch = ctx.params.channel
+    if (!isFormChannel(ch)) throw badRequest('Unknown form')
+    const next = await updateFormChannel(ch, ctx.body)
+    await audit(ctx, me, 'integration.form_updated', `form:${ch}`, `${next.enabled ? 'enabled' : 'disabled'}${ctx.body.regenerate ? ' · new link' : ''}`)
+    const forms = await presentForms(ctx.req)
+    return json({ form: forms.find((f) => f.channel === ch) })
   })
 
   r.get('/admin/integrations/meta', async (ctx) => {

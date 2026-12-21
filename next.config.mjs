@@ -15,10 +15,22 @@ const nextConfig = {
         source: '/:path*',
         headers: [
           { key: 'X-Content-Type-Options', value: 'nosniff' },
-          { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
         ],
+      },
+      {
+        // The CRM itself may never be framed (clickjacking)…
+        source: '/((?!f/).*)',
+        headers: [
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+        ],
+      },
+      {
+        // …but the public enquiry form is meant to be embedded on the website.
+        source: '/f/:key*',
+        headers: [{ key: 'Content-Security-Policy', value: 'frame-ancestors *' }],
       },
       {
         source: '/sw.js',
