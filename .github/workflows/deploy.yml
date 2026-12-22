@@ -50,4 +50,4 @@ jobs:
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             "$VPS_USER@$VPS_HOST" \
-            "cd /opt/apps/jayesh-malharrealty && GITHUB_SHA='${GITHUB_SHA}' ./deploy/vps-deploy.sh"
+            "cd /opt/apps/jayesh-malharrealty && GITHUB_SHA='${GITHUB_SHA}' bash ./deploy/vps-deploy.sh"
