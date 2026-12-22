@@ -251,6 +251,7 @@ export function registerBookingRoutes(r: Router) {
       ...money,
       gst_type: type,
       payment_mode: str(b.payment_mode, 40) || 'Bank transfer',
+      due_date: isIsoDate(b.due_date) ? b.due_date : '',
       notes: str(b.notes, 1000),
       status: money.balance <= 0 ? 'Paid' : 'Issued',
       created_by: me.id,
@@ -315,6 +316,7 @@ export function registerBookingRoutes(r: Router) {
       if (b[k] !== undefined) (set as any)[k] = str(b[k], k === 'notes' ? 1000 : 120)
     }
     if (isIsoDate(b.invoice_date)) set.invoice_date = b.invoice_date
+    if (b.due_date !== undefined) set.due_date = isIsoDate(b.due_date) ? b.due_date : ''
     if (b.status && ['Issued', 'Paid', 'Cancelled'].includes(b.status)) set.status = b.status
     else if (cur.status !== 'Cancelled') set.status = money.balance <= 0 ? 'Paid' : 'Issued'
     await c.bookings.updateOne({ id }, { $set: set })

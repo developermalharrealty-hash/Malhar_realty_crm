@@ -163,7 +163,8 @@ function openBookingSheet(slot, b) {
         <label for="bks-recv">Total amount received (₹)</label>
         <div class="inline-field"><input class="input" id="bks-recv" type="number" min="0" step="0.01" value="${round2(b.amount_received)}" />
         <button type="button" class="btn btn-soft btn-sm" id="bks-full">Full</button></div>
-      </div>` : ''}
+      </div>
+      <div class="field"><label for="bks-due">Payment due date</label><input class="input" id="bks-due" type="date" value="${esc(b.due_date || '')}" /></div>` : ''}
       ${b.lead_id ? `<a class="btn btn-ghost btn-sm btn-block" href="#/lead/${b.lead_id}" data-close style="margin-top:6px">${icon('user', 14)} Open lead</a>` : ''}`,
     footerHtml: `${b.status !== 'Cancelled' ? `<button type="button" class="btn btn-danger btn-sm" id="bks-cancel">Cancel</button>` : ''}
       <button type="button" class="btn btn-ghost" id="bks-print">${icon('printer', 16)} Invoice</button>
@@ -185,7 +186,7 @@ function openBookingSheet(slot, b) {
           loadList(slot)
         } catch (e2) { err.innerHTML = formErrorHtml(e2.message || 'Could not update booking') }
       }
-      wrap.querySelector('#bks-save')?.addEventListener('click', () => patch({ amount_received: Number(wrap.querySelector('#bks-recv').value) || 0 }, 'Payment updated'))
+      wrap.querySelector('#bks-save')?.addEventListener('click', () => patch({ amount_received: Number(wrap.querySelector('#bks-recv').value) || 0, due_date: wrap.querySelector('#bks-due').value }, 'Booking updated'))
       wrap.querySelector('#bks-cancel')?.addEventListener('click', () => {
         if (confirm(`Cancel invoice ${b.invoice_no}? It will be excluded from totals.`)) patch({ status: 'Cancelled' }, 'Booking cancelled')
       })
@@ -260,8 +261,9 @@ async function openBookingForm(slot, leadId) {
       </div>
       <div class="field-row">
         <div class="field"><label for="bk-date">Invoice date</label><input class="input" id="bk-date" type="date" value="${d.invoice_date}" max="${istToday()}" /></div>
-        <div class="field"><label>Invoice no.</label><input class="input mono" value="${esc(d.invoice_no)}" disabled /></div>
+        <div class="field"><label for="bk-due">Payment due date</label><input class="input" id="bk-due" type="date" value="${d.due_date || ''}" /></div>
       </div>
+      <div class="field"><label>Invoice no.</label><input class="input mono" value="${esc(d.invoice_no)}" disabled /></div>
       <div class="field"><label for="bk-notes">Notes</label><textarea class="textarea" id="bk-notes" rows="2" maxlength="1000" placeholder="Optional — printed on the invoice"></textarea></div>`,
     footerHtml: `<button type="button" class="btn btn-ghost" data-close>Cancel</button>
       <button type="button" class="btn btn-primary" id="bk-save">${icon('receipt', 16)} Create &amp; print</button>`,
@@ -384,6 +386,7 @@ async function openBookingForm(slot, leadId) {
               amount_received: Number($('#bk-recv').value) || 0,
               payment_mode: $('#bk-mode').value,
               invoice_date: $('#bk-date').value,
+              due_date: $('#bk-due').value,
               notes: $('#bk-notes').value.trim()
             }
           })
@@ -469,82 +472,127 @@ async function openCompanySheet() {
 export function printInvoice(b, co) {
   const w = window.open('', '_blank')
   if (!w) { toast('Allow pop-ups to print the invoice', 'err'); return }
-  const money = (n) => inr(n, 2).replace('₹', '₹ ')
+  // Laid out like the office's sample tax invoice: navy title bar, business block
+  // with logo, Bill To / payment panel, item table, CGST/SGST, grand total,
+  // balance, amount in words and the authorised signatory.
+  const money = (n) => inr(n, 2).replace('₹', '')
   const lines = (s) => esc(s || '').replace(/\n/g, '<br>')
   const c = b.client || {}
+  const coName = co.name || 'Malhar Realty'
   const half = round2(b.gst_rate / 2)
+  const dmy = (ymd) => (ymd ? ymd.split('-').reverse().join('-') : '')
   const taxRows = b.gst_type === 'intra'
-    ? `<tr><td>CGST @ ${half}%</td><td class="r">${money(b.cgst)}</td></tr><tr><td>SGST @ ${half}%</td><td class="r">${money(b.sgst)}</td></tr>`
-    : `<tr><td>IGST @ ${b.gst_rate}%</td><td class="r">${money(b.igst)}</td></tr>`
-  const desc = [`Brokerage / professional fees for ${esc(b.project_name || 'property')}`, b.unit_no ? `Unit ${esc(b.unit_no)}` : '', b.configuration ? esc(b.configuration) : '', b.carpet_area ? esc(b.carpet_area) : ''].filter(Boolean).join(' · ')
+    ? `<tr><th>Add : CGST @</th><td class="c">${half}%</td><td class="r">${money(b.cgst)}</td></tr>
+       <tr><th>Add : SGST @</th><td class="c">${half}%</td><td class="r">${money(b.sgst)}</td></tr>`
+    : `<tr><th>Add : IGST @</th><td class="c">${round2(b.gst_rate)}%</td><td class="r">${money(b.igst)}</td></tr>`
+  const property = [b.project_name, b.unit_no && 'Unit ' + b.unit_no, b.configuration, b.carpet_area].filter(Boolean).map(esc).join(' · ')
+  const desc = `<b>Brokerage / professional fees</b>
+    <div>${property || 'Property'}</div>
+    <div class="sub">@ ${round2(b.brokerage_percent)}% on agreement value ₹${money(b.agreement_value)}</div>
+    ${b.notes ? `<div class="sub">${lines(b.notes)}</div>` : ''}`
+  const terms = String(co.terms || '').split('\n').map((t) => t.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean)
+  const termsHtml = (terms.length ? terms : ['', '', '']).map((t, i) => `<div>${i + 1}. ${esc(t)}</div>`).join('')
+  const bank = [
+    co.bank_account_name && ['A/c name', co.bank_account_name], co.bank_name && ['Bank', co.bank_name + (co.bank_branch ? ', ' + co.bank_branch : '')],
+    co.bank_account_no && ['A/c no.', co.bank_account_no], co.bank_ifsc && ['IFSC', co.bank_ifsc], co.upi_id && ['UPI', co.upi_id]
+  ].filter(Boolean)
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(b.invoice_no)} — ${esc(c.name)}</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;background:#eef2f1;font:12.5px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif;color:#13201e}
-  .sheet{width:210mm;min-height:297mm;margin:12px auto;background:#fff;padding:14mm 14mm 12mm;box-shadow:0 4px 24px rgba(0,0,0,.12);position:relative}
-  .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #157a6b;padding-bottom:12px}
-  .brand{display:flex;gap:12px;align-items:center} .brand img{height:54px}
-  .brand h1{margin:0;font-size:21px;letter-spacing:.06em;color:#157a6b} .brand p{margin:2px 0 0;color:#5a6b68;font-size:11.5px}
-  .title{text-align:right} .title h2{margin:0;font-size:18px;letter-spacing:.12em;color:#13201e} .title .no{font-weight:700;font-size:13px;margin-top:4px}
-  .title .tag{display:inline-block;margin-top:6px;padding:2px 10px;border-radius:999px;font-size:10.5px;font-weight:700;background:${b.status === 'Paid' ? '#e2f6ec;color:#0f8a4b' : b.status === 'Cancelled' ? '#f3e2e2;color:#b42318' : '#fff4dd;color:#a15c07'}}
-  .row{display:flex;gap:16px;margin-top:14px} .box{flex:1;border:1px solid #d9e3e1;border-radius:8px;padding:10px 12px}
-  .box h4{margin:0 0 6px;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:#157a6b}
-  .box b{font-size:13.5px} .muted{color:#5a6b68}
-  table.items{width:100%;border-collapse:collapse;margin-top:16px} .items th{background:#157a6b;color:#fff;text-align:left;font-size:11px;letter-spacing:.04em;padding:8px 10px}
-  .items td{border-bottom:1px solid #e3ebe9;padding:10px;vertical-align:top} .r{text-align:right} .items th.r{text-align:right}
-  .totals{display:flex;justify-content:space-between;gap:20px;margin-top:12px}
-  .words{flex:1;border:1px dashed #b9cdc9;border-radius:8px;padding:10px 12px;align-self:flex-start} .words b{display:block;margin-top:3px}
-  table.sum{width:46%;border-collapse:collapse} .sum td{padding:6px 10px;border-bottom:1px solid #e3ebe9} .sum tr.grand td{font-size:14.5px;font-weight:800;background:#e8f4f1;color:#0f5c50;border-bottom:none}
-  .bank{margin-top:16px} .bank .grid{display:grid;grid-template-columns:auto 1fr;gap:3px 14px}
-  .foot{display:flex;justify-content:space-between;align-items:flex-end;margin-top:22px;gap:20px}
-  .terms{flex:1;font-size:11px;color:#46524f} .terms h4{margin:0 0 4px;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:#157a6b}
-  .sign{text-align:center;min-width:180px} .sign .for{font-weight:700} .sign .line{margin-top:46px;border-top:1px solid #13201e;padding-top:4px;font-size:11px}
-  .note{margin-top:14px;text-align:center;font-size:10.5px;color:#7a8a87}
-  .toolbar{position:sticky;top:0;display:flex;justify-content:center;gap:10px;padding:10px;background:#13201e}
-  .toolbar button{font:600 13px system-ui;padding:8px 18px;border-radius:8px;border:0;cursor:pointer;background:#157a6b;color:#fff} .toolbar button.alt{background:#2c3a38}
-  ${b.status === 'Cancelled' ? '.sheet::after{content:"CANCELLED";position:absolute;top:40%;left:50%;transform:translate(-50%,-50%) rotate(-24deg);font-size:90px;font-weight:900;color:rgba(180,35,24,.12);letter-spacing:.1em}' : ''}
-  @media print{body{background:#fff}.toolbar{display:none}.sheet{margin:0;box-shadow:none;width:auto;min-height:auto;padding:10mm}@page{size:A4;margin:0}}
+  *{box-sizing:border-box} body{margin:0;background:#e9edf2;font:13px/1.4 Arial,Helvetica,sans-serif;color:#000}
+  .sheet{width:210mm;min-height:297mm;margin:12px auto;background:#fff;padding:10mm;box-shadow:0 4px 24px rgba(0,0,0,.15);position:relative}
+  .inv{border:3px solid #000;display:flex;flex-direction:column;min-height:274mm}
+  .bar{background:#1f3557;color:#fff;display:flex;align-items:center;padding:8px 14px;border-bottom:3px solid #000}
+  .bar h1{flex:1;margin:0;text-align:center;font-size:30px;letter-spacing:.02em;padding-left:150px}
+  .bar .meta{font-weight:700;font-size:13.5px;line-height:1.3;min-width:150px}
+  .biz{display:flex;align-items:center;padding:10px 16px 14px;border-bottom:3px solid #000;gap:16px}
+  .biz .info{flex:1;text-align:center} .biz h2{margin:0 0 4px;font-size:34px;font-weight:900;letter-spacing:.01em}
+  .biz .tag{font-style:italic;color:#333;margin-bottom:3px} .biz .line{font-size:14px}
+  .biz img{height:92px;width:auto}
+  .party{display:flex;background:#deebf0;border-bottom:3px solid #000}
+  .party>div{flex:1;padding:12px 8px} .party .bill{border-right:3px solid #000;font-weight:700;font-size:14px;line-height:1.5}
+  .party .bill .h{font-size:17px} .party .pay{font-size:14px;line-height:1.6;display:flex;flex-direction:column;justify-content:center}
+  .party .pay b{font-weight:700}
+  table{border-collapse:collapse;width:100%}
+  .items{flex:1;position:relative;min-height:150px}
+  .items table{position:absolute;inset:0;height:100%;table-layout:fixed}
+  .items th{font-size:14px;text-align:center;padding:8px 6px;border-bottom:1px solid #000;border-left:1px solid #000}
+  .items th:first-child{text-align:left;border-left:0;border-right:2px solid #000} .items th:nth-child(2){border-left:0}
+  .items td{vertical-align:top;padding:10px 6px;border-left:1px solid #000}
+  .items td:first-child{border-left:0;border-right:2px solid #000} .items td:nth-child(2){border-left:0}
+  .items .sub{font-size:12px;color:#333;margin-top:3px}
+  .items tr.fill td{height:100%;padding:0} .items tr.tot td{border-top:1px solid #000;padding:3px 6px;font-weight:700;vertical-align:middle}
+  .r{text-align:right} .c{text-align:center}
+  .sumrow{display:flex;border-top:3px solid #000}
+  .terms{flex:1;background:#deebf0;padding:12px 8px;font-weight:700;font-size:14px;border-right:3px solid #000;line-height:1.45}
+  .terms .bank{margin-top:10px;font-weight:400;font-size:12px} .terms .bank b{display:inline-block;min-width:60px}
+  .sum{flex:1;display:flex;flex-direction:column}
+  .sum table th{text-align:left;padding:6px 6px;font-size:14.5px} .sum table td{padding:6px 6px;font-weight:700;font-size:14.5px}
+  .sum .grand{background:#1f3557;color:#fff;display:flex;justify-content:space-between;padding:6px;font-size:19px;font-weight:700;border-bottom:3px solid #000}
+  .sum .bal{flex:1;display:flex;flex-direction:column;justify-content:space-around;padding:6px;font-weight:700;font-size:14.5px}
+  .sum .bal div{display:flex;justify-content:space-between;padding:6px 0}
+  .words{border-top:3px solid #000;border-bottom:3px solid #000;padding:14px 8px 18px;font-size:14px}
+  .words u{font-weight:700;font-style:italic}
+  .sign{padding:28px 8px 10px;font-weight:700;font-style:italic;font-size:17px;line-height:2.3}
+  .stamp{position:absolute;top:122px;left:44px;padding:3px 10px;border:2px solid;border-radius:4px;font-weight:700;font-size:12px;letter-spacing:.08em;transform:rotate(-6deg);${b.status === 'Paid' ? 'color:#0f8a4b' : b.status === 'Cancelled' ? 'color:#b42318' : 'color:#a15c07'}}
+  .toolbar{position:sticky;top:0;display:flex;justify-content:center;gap:10px;padding:10px;background:#1f3557;z-index:2}
+  .toolbar button{font:600 13px system-ui;padding:8px 18px;border-radius:8px;border:0;cursor:pointer;background:#fff;color:#1f3557} .toolbar button.alt{background:#34496d;color:#fff}
+  ${b.status === 'Cancelled' ? '.sheet::after{content:"CANCELLED";position:absolute;top:45%;left:50%;transform:translate(-50%,-50%) rotate(-24deg);font-size:96px;font-weight:900;color:rgba(180,35,24,.13);letter-spacing:.1em}' : ''}
+  @media print{body{background:#fff}.toolbar{display:none}.sheet{margin:0;box-shadow:none;width:auto;min-height:auto;padding:8mm}.inv{min-height:279mm}
+    *{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:A4;margin:0}}
 </style></head><body>
 <div class="toolbar"><button onclick="window.print()">Print / Save as PDF</button><button class="alt" onclick="window.close()">Close</button></div>
-<div class="sheet">
-  <div class="head">
-    <div class="brand"><img src="${location.origin}/static/brand/logo-mark.png" alt="" onerror="this.style.display='none'"><div>
-      <h1>${esc((co.name || 'Malhar Realty').toUpperCase())}</h1>
-      <p>${esc(co.tagline || '')}</p>
-      <p>${lines([co.address, [co.city, co.state, co.pincode].filter(Boolean).join(', ')].filter(Boolean).join('\n'))}</p>
-      <p>${[co.phone && 'Ph: ' + esc(co.phone), co.email && esc(co.email), co.website && esc(co.website)].filter(Boolean).join(' · ')}</p>
-      <p>${[co.gstin && '<b>GSTIN:</b> ' + esc(co.gstin), co.pan && '<b>PAN:</b> ' + esc(co.pan), co.rera_no && '<b>RERA:</b> ' + esc(co.rera_no)].filter(Boolean).join(' · ')}</p>
-    </div></div>
-    <div class="title"><h2>TAX INVOICE</h2><div class="no">${esc(b.invoice_no)}</div><div class="muted">Date: ${esc(prettyDate(b.invoice_date))}</div><span class="tag">${b.status === 'Issued' ? 'PAYMENT DUE' : esc(b.status.toUpperCase())}</span></div>
+<div class="sheet"><div class="inv">
+  <div class="bar"><h1>TAX INVOICE</h1><div class="meta">INVOICE NO : ${esc(b.invoice_no)}<br>DATE : ${esc(dmy(b.invoice_date))}</div></div>
+  <div class="biz">
+    <div class="info">
+      <h2>${esc(coName.toUpperCase())}</h2>
+      ${co.tagline ? `<div class="tag">${esc(co.tagline)}</div>` : ''}
+      <div class="line">${esc([co.address, co.city, co.state].filter(Boolean).join(', '))}${co.pincode ? ', ' + esc(co.pincode) : ''}</div>
+      ${co.gstin ? `<div class="line">GSTIN: ${esc(co.gstin)}</div>` : ''}
+      ${co.email || co.phone ? `<div class="line">${[co.email && 'Email ID: ' + esc(co.email), co.phone && 'Ph: ' + esc(co.phone)].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>` : ''}
+      ${co.pan || co.rera_no ? `<div class="line">${[co.pan && 'PAN NO. ' + esc(co.pan), co.rera_no && 'RERA: ' + esc(co.rera_no)].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>` : ''}
+    </div>
+    <img src="${location.origin}/static/brand/logo-mark.png" alt="" onerror="this.style.display='none'">
   </div>
-  <div class="row">
-    <div class="box"><h4>Bill to</h4><b>${esc(c.company_name || c.name)}</b>${c.company_name ? `<div>Attn: ${esc(c.name)}</div>` : ''}
-      <div class="muted">${lines(c.address)}</div>
-      <div>${[c.mobile && 'Ph: ' + esc(c.mobile), c.email && esc(c.email)].filter(Boolean).join(' · ')}</div>
-      ${c.gstin ? `<div><b>GSTIN:</b> ${esc(c.gstin)}</div>` : ''}<div class="muted">Place of supply: ${esc(c.state || co.state || '')}</div></div>
-    <div class="box"><h4>Property</h4><b>${esc(b.project_name || '—')}</b>
-      <div>${[b.unit_no && 'Unit ' + esc(b.unit_no), b.configuration && esc(b.configuration), b.carpet_area && esc(b.carpet_area)].filter(Boolean).join(' · ') || '&nbsp;'}</div>
-      <div>Agreement value: <b>${money(b.agreement_value)}</b></div><div class="muted">Payment mode: ${esc(b.payment_mode || '')}</div></div>
+  ${b.status !== 'Issued' ? `<div class="stamp">${esc(b.status.toUpperCase())}</div>` : ''}
+  <div class="party">
+    <div class="bill">
+      <div class="h">Bill To:</div>
+      <div>PARTY'S NAME - ${esc((c.company_name || c.name || '').toUpperCase())}</div>
+      ${c.company_name && c.name ? `<div>ATTN: ${esc(c.name.toUpperCase())}</div>` : ''}
+      <div>ADDRESS:</div>
+      <div>${lines((c.address || '').toUpperCase())}</div>
+      ${c.mobile ? `<div>Mobile: ${esc(c.mobile)}</div>` : ''}
+      ${c.email ? `<div>Email ID: ${esc(c.email)}</div>` : ''}
+      ${c.gstin ? `<div>GSTIN: ${esc(c.gstin)}</div>` : ''}
+    </div>
+    <div class="pay">
+      <div>Payment Due Date: <b>${esc(dmy(b.due_date))}</b></div>
+      <div>Payment Mode: <b>${esc(b.payment_mode || '')}</b></div>
+      <div>Place of Supply: <b>${esc(c.state || co.state || '')}</b></div>
+      ${b.project_name ? `<div>Project: <b>${esc(b.project_name)}</b></div>` : ''}
+    </div>
   </div>
-  <table class="items"><thead><tr><th style="width:34px">#</th><th>Description</th><th>SAC</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead>
-    <tbody><tr><td>1</td><td>${desc}</td><td>${esc(co.sac_code || '997222')}</td><td class="r">${round2(b.brokerage_percent)}%</td><td class="r">${money(b.taxable_value)}</td></tr></tbody></table>
-  <div class="totals">
-    <div class="words"><span class="muted">Amount in words</span><b>${esc(amountInWords(b.total))}</b>${b.notes ? `<div style="margin-top:8px" class="muted">${lines(b.notes)}</div>` : ''}</div>
-    <table class="sum"><tr><td>Taxable value</td><td class="r">${money(b.taxable_value)}</td></tr>${taxRows}
-      <tr class="grand"><td>Total</td><td class="r">${money(b.total)}</td></tr>
-      <tr><td>Received</td><td class="r">${money(b.amount_received)}</td></tr><tr><td><b>Balance due</b></td><td class="r"><b>${money(b.balance)}</b></td></tr></table>
+  <div class="items"><table>
+    <colgroup><col><col style="width:13%"><col style="width:12%"><col style="width:15%"><col style="width:17%"></colgroup>
+    <thead><tr><th>Description</th><th>${co.sac_code ? 'SAC Code' : 'HSN/SAC'}</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead>
+    <tbody>
+      <tr><td>${desc}</td><td class="c">${esc(co.sac_code || '997222')}</td><td class="c">1</td><td class="r">${money(b.taxable_value)}</td><td class="r"><b>${money(b.taxable_value)}</b></td></tr>
+      <tr class="fill"><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="tot"><td></td><td></td><td>Total</td><td></td><td class="r">${money(b.taxable_value)}</td></tr>
+    </tbody></table></div>
+  <div class="sumrow">
+    <div class="terms">Terms &amp; conditions${termsHtml}
+      ${bank.length ? `<div class="bank"><div style="font-weight:700;margin-bottom:2px">Bank details</div>${bank.map(([k, v]) => `<div><b>${k}</b> ${esc(v)}</div>`).join('')}</div>` : ''}</div>
+    <div class="sum">
+      <table>${taxRows}</table>
+      <div class="grand"><span>Grand Total</span><span>${money(b.total)}</span></div>
+      <div class="bal"><div><span>Balance Received :</span><span>${money(b.amount_received)}</span></div><div><span>Balance Due :</span><span>${money(b.balance)}</span></div></div>
+    </div>
   </div>
-  ${co.bank_account_no || co.upi_id ? `<div class="box bank"><h4>Bank details for payment</h4><div class="grid">
-    ${co.bank_account_name ? `<span class="muted">Account name</span><b>${esc(co.bank_account_name)}</b>` : ''}
-    ${co.bank_name ? `<span class="muted">Bank</span><span>${esc(co.bank_name)}${co.bank_branch ? ', ' + esc(co.bank_branch) : ''}</span>` : ''}
-    ${co.bank_account_no ? `<span class="muted">Account no.</span><b>${esc(co.bank_account_no)}</b>` : ''}
-    ${co.bank_ifsc ? `<span class="muted">IFSC</span><b>${esc(co.bank_ifsc)}</b>` : ''}
-    ${co.upi_id ? `<span class="muted">UPI</span><b>${esc(co.upi_id)}</b>` : ''}</div></div>` : ''}
-  <div class="foot">
-    <div class="terms"><h4>Terms &amp; conditions</h4>${lines(co.terms)}</div>
-    <div class="sign"><div class="for">For ${esc(co.name || 'Malhar Realty')}</div><div class="line">${esc(co.signatory || 'Authorised Signatory')}</div></div>
-  </div>
-  <div class="note">This is a computer-generated invoice.</div>
-</div></body></html>`
+  <div class="words"><u>Total Amount (₹ - In Words):</u> &nbsp;${esc(amountInWords(b.total))}</div>
+  <div class="sign">For : ${esc(coName)}<br>${esc(co.signatory || 'Authorised Signatory')}</div>
+</div></div></body></html>`
   w.document.open()
   w.document.write(html)
   w.document.close()

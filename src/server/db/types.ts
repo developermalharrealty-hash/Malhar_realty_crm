@@ -230,6 +230,8 @@ export interface BookingDoc {
   amount_received: number
   balance: number
   payment_mode: string
+  /** Optional payment due date (YYYY-MM-DD) printed on the invoice. */
+  due_date?: string
   notes: string
   status: 'Issued' | 'Paid' | 'Cancelled'
   created_by: number
