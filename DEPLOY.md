@@ -16,7 +16,9 @@ VPS: `76.13.177.230`
 | A | `jayesh` | `76.13.177.230` | 300 |
 
 Wait for propagation (`dig +short jayesh.malharrealty.com` → `76.13.177.230`).
-Ports 80 and 443 must be open (UFW already allows them).
+Ports 80 and 443 must be open (UFW already allows them). A watcher on the VPS
+(`/opt/proxy/ensure-cert.sh`, every 10 min) reloads Caddy as soon as the record
+resolves so a trusted production Let's Encrypt certificate is issued automatically.
 
 ## 2. One-time VPS setup
 
@@ -112,11 +114,11 @@ MongoDB as `mongo:27017` on the private `malhar_db` network.
 
 ## 6. Backups
 
-A daily cron dumps MongoDB to `/opt/backups`:
+A daily cron (`/etc/cron.d/malhar-backup`, 02:30 UTC) dumps MongoDB to `/opt/backups`
+and keeps the last 14 days:
 
 ```bash
-# crontab -e   (daily 02:30)
-30 2 * * * cd /opt/apps/jayesh-malharrealty && docker compose exec -T mongo sh -c 'mongodump --uri="$MONGODB_URI" --gzip --archive' > /opt/backups/malhar-$(date +\%F).archive.gz && find /opt/backups -name 'malhar-*.archive.gz' -mtime +14 -delete
+30 2 * * * root cd /opt/apps/jayesh-malharrealty && docker compose exec -T mongo sh -c 'mongodump --uri="$MONGODB_URI" --gzip --archive' > /opt/backups/malhar-$(date +\%F).archive.gz && find /opt/backups -name 'malhar-*.archive.gz' -mtime +14 -delete
 ```
 
 Restore:
