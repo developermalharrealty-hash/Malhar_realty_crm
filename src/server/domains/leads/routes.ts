@@ -333,15 +333,19 @@ export function registerLeadRoutes(r: Router) {
     const note = str(ctx.body.note, 1000)
     if (isClosed(lead.status) && user.role !== 'admin') throw badRequest(`This lead is closed (${lead.status}).`)
 
-    // Status: explicit choice wins; otherwise unanswered calls move fresh leads along.
+    // Open leads must have an explicit status update before the call can be saved.
     let to = String(ctx.body.status || '') as LeadStatus
-    if (!LEAD_STATUSES.includes(to) || to === lead.status) {
+    if (!isClosed(lead.status)) {
+      if (!LEAD_STATUSES.includes(to) || to === lead.status) {
+        throw badRequest('Update the lead status.')
+      }
+    } else if (!LEAD_STATUSES.includes(to) || to === lead.status) {
       to = '' as LeadStatus
-      if (['Ringing', 'Busy', 'Switched Off'].includes(outcome) && ['New', 'Ringing'].includes(lead.status)) to = 'Ringing'
-      if (['Out of Service', 'Wrong Number'].includes(outcome) && ['New', 'Ringing', 'Out of Service'].includes(lead.status)) to = 'Out of Service'
-      if (to === lead.status) to = '' as LeadStatus
     }
     if (to && NOTE_REQUIRED_STATUSES.includes(to) && !note) throw badRequest(`Please write the reason for marking this lead ${to}.`)
+    if (!isClosed(lead.status) && !CLOSED_STATUSES.includes(to) && !ctx.body.next_followup_at) {
+      throw badRequest('Choose the next follow-up date.')
+    }
     if (ctx.body.next_followup_at && !(to && CLOSED_STATUSES.includes(to))) {
       const due = normaliseClientDateTime(ctx.body.next_followup_at)
       if (!due || parseSql(due)!.getTime() < Date.now() - 5 * 60 * 1000) throw badRequest('Follow-up time must be in the future.')

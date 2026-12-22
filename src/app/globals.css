@@ -1729,6 +1729,10 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .mini-chip { --sc: var(--brand); }
 .mini-chip.active { background: var(--sc); border-color: var(--sc); color: #fff; }
+.mini-chip-summary { height: auto; min-height: 52px; max-width: 180px; border-radius: 14px; text-align: left; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 7px 10px; }
+.mini-chip-summary b { font-size: 12px; }
+.mini-chip-summary small { font-size: 10px; line-height: 1.25; color: var(--muted); white-space: normal; }
+.mini-chip-summary.active small { color: #fff; }
 
 /* Call sheet */
 .call-target { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--radius); background: var(--brand-tint); margin-bottom: 12px; }

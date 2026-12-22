@@ -468,12 +468,12 @@ function openCallSheet(view, id, lead) {
       <div class="field"><label>Call outcome *</label>
         <div class="outcome-grid" id="call-outcomes">${CALL_OUTCOMES.map((o) => `<button type="button" class="outcome-opt tone-${o.tone}" data-outcome="${esc(o.key)}">${icon(o.icon, 16)}<span>${esc(o.key)}</span></button>`).join('')}</div>
       </div>
-      <div class="field" id="call-status-field" hidden><label>Update status (optional)</label>
-        <div class="chip-row" id="call-status">${quickStatuses.map((s) => `<button type="button" class="mini-chip" data-st="${esc(s)}" style="--sc:${STATUS_META[s].color}">${esc(s)}</button>`).join('')}</div>
+      <div class="field" id="call-status-field" hidden><label>Update status ${CLOSED_STATUSES.includes(lead.status) ? '(optional)' : '*'}</label>
+        <div class="chip-row" id="call-status">${quickStatuses.map((s) => `<button type="button" class="mini-chip mini-chip-summary" data-st="${esc(s)}" style="--sc:${STATUS_META[s].color}" title="${esc(STATUS_META[s].hint)}"><b>${esc(s)}</b><small>${esc(STATUS_META[s].hint)}</small></button>`).join('')}</div>
         <span class="hint" id="call-auto-hint"></span>
       </div>
       <div class="field"><label for="call-note">Note</label><textarea class="textarea" id="call-note" maxlength="1000" placeholder="What did the customer say?"></textarea></div>
-      ${followupPickerHtml('call', 'Next follow-up / call back')}`,
+      ${followupPickerHtml('call', 'Next follow-up / call back', !CLOSED_STATUSES.includes(lead.status))}`,
     footerHtml: `<button type="button" class="btn btn-ghost" data-close>Cancel</button>
       <button type="button" class="btn btn-primary" id="call-save">${icon('check', 16)} Save call</button>`,
     onMount(wrap) {
@@ -513,13 +513,17 @@ function openCallSheet(view, id, lead) {
       save.addEventListener('click', async () => {
         err.innerHTML = ''
         if (!outcome) { err.innerHTML = formErrorHtml('Choose how the call went.'); return }
+        if (!CLOSED_STATUSES.includes(lead.status) && !status) { err.innerHTML = formErrorHtml('Update the lead status.'); return }
         const note = wrap.querySelector('#call-note').value.trim()
         if (status && NOTE_REQUIRED.includes(status) && !note) { err.innerHTML = formErrorHtml(`Write the reason for marking this lead ${status}.`); return }
+        const next = wrap.querySelector('#call-next').value
+        if (!CLOSED_STATUSES.includes(lead.status) && !CLOSED_STATUSES.includes(status) && !next) {
+          err.innerHTML = formErrorHtml('Choose the next follow-up date.'); return
+        }
         busy(save, true)
         try {
           const body = { outcome, note }
           if (status) body.status = status
-          const next = wrap.querySelector('#call-next').value
           if (next && !(status && CLOSED_STATUSES.includes(status))) body.next_followup_at = next
           await api(`/leads/${id}/calls`, { method: 'POST', body })
           closeSheet()
