@@ -1,0 +1,13 @@
+node_modules
+.next
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+logs
+.data
+*.log
+*.tsbuildinfo
+.DS_Store
+sampleinvoice.png

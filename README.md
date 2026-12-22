@@ -3,7 +3,7 @@
 Mobile-first real-estate presales CRM — leads, follow-ups, sales outcomes,
 reports, Meta Lead Ads integration, Chrome notifications and one-click data export.
 
-**Stack:** Next.js 15 (App Router) · MongoDB Atlas · vanilla-JS PWA front end.
+**Stack:** Next.js 15 (App Router) · MongoDB 8 (self-hosted Docker container) · Caddy · vanilla-JS PWA front end.
 
 ## Architecture
 
@@ -71,4 +71,4 @@ node --env-file=.env.local scripts/demo-data.mjs clear                       # r
 
 Without `DEMO_PASSWORD` a random password is generated and printed once.
 
-Deployment: see [DEPLOY.md](DEPLOY.md).
+Deployment (Docker Compose + Caddy + GitHub Actions → `https://jayesh.malharrealty.com`): see [DEPLOY.md](DEPLOY.md).

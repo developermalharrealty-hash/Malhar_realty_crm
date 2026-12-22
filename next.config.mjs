@@ -7,6 +7,7 @@ const root = path.dirname(fileURLToPath(import.meta.url))
 const nextConfig = {
   reactStrictMode: false,
   poweredByHeader: false,
+  output: 'standalone',
   outputFileTracingRoot: root,
   serverExternalPackages: ['mongodb', 'web-push', 'exceljs', 'bcryptjs'],
   async headers() {

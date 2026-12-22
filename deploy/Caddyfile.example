@@ -1,0 +1,16 @@
+# Add this site block to /opt/proxy/Caddyfile on the VPS, then reload:
+#   cd /opt/proxy && docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+#
+# Requires DNS A record: jayesh.malharrealty.com -> 76.13.177.230
+# Caddy automatically obtains and renews a Let's Encrypt certificate.
+
+jayesh.malharrealty.com {
+    encode gzip zstd
+    reverse_proxy jayesh-malharrealty:3000 {
+        health_uri /api/health
+        health_interval 15s
+    }
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    }
+}

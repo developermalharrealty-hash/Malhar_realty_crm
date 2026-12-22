@@ -1,63 +1,103 @@
-# Deploying MALHAR REALTY CRM on a VPS
+# Deploying MALHAR REALTY CRM on the VPS
 
-Target: Ubuntu 22.04/24.04 VPS, Node.js 22, PM2, Nginx, free HTTPS (Let's Encrypt), MongoDB Atlas.
+Target: Ubuntu VPS with Docker Compose, Caddy reverse proxy (auto-HTTPS),
+self-hosted MongoDB 8 container, Next.js 15 app container, GitHub Actions CI/CD.
+
+Live URL: `https://jayesh.malharrealty.com`
+VPS: `76.13.177.230`
 
 > HTTPS is required — Meta webhooks and Chrome push notifications only work on `https://`.
+> Caddy obtains and renews the Let's Encrypt certificate automatically once DNS points to the VPS.
 
-## 1. MongoDB Atlas
+## 1. DNS (at your DNS provider, e.g. Hostinger)
 
-1. Atlas → **Network Access** → **Add IP Address** → add the VPS public IP.
-2. Atlas → **Database Access**: the app user needs `readWrite` on the `malhar_crm` database.
+| Type | Name | Value | TTL |
+| --- | --- | --- | --- |
+| A | `jayesh` | `76.13.177.230` | 300 |
 
-## 2. Server setup (once)
+Wait for propagation (`dig +short jayesh.malharrealty.com` → `76.13.177.230`).
+Ports 80 and 443 must be open (UFW already allows them).
 
-```bash
-sudo apt update && sudo apt install -y nginx git
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-sudo apt install -y nodejs
-sudo npm i -g pnpm pm2
-sudo apt install -y certbot python3-certbot-nginx
+## 2. One-time VPS setup
+
+The VPS already has Docker, the `proxy` network and Caddy running in `/opt/proxy`.
+Add the site to `/opt/proxy/Caddyfile`:
+
+```caddyfile
+jayesh.malharrealty.com {
+    encode gzip zstd
+    reverse_proxy jayesh-malharrealty:3000 {
+        health_uri /api/health
+        health_interval 15s
+    }
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    }
+}
 ```
 
-## 3. App
+Reload Caddy:
 
 ```bash
-cd /var/www
-sudo git clone https://github.com/developermalharrealty-hash/Malhar_realty_crm.git malhar-crm
-sudo chown -R $USER:$USER malhar-crm && cd malhar-crm
+cd /opt/proxy && docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+```
+
+Clone the app:
+
+```bash
+mkdir -p /opt/apps
+cd /opt/apps
+git clone https://github.com/developermalharrealty-hash/Malhar_realty_crm.git jayesh-malharrealty
+cd jayesh-malharrealty
 cp .env.example .env.production
-nano .env.production          # fill MONGODB_URI, ADMIN_*, APP_URL
-# generate secrets:
-echo "JWT_SECRET=$(openssl rand -hex 48)" >> .env.production
-echo "ENCRYPTION_KEY=$(openssl rand -hex 32)" >> .env.production
-chmod 600 .env.production
-
-pnpm install --frozen-lockfile
-pnpm build
-mkdir -p logs
-pm2 start ecosystem.config.cjs
-pm2 save && pm2 startup        # run the printed command so it restarts on reboot
-curl http://127.0.0.1:3000/api/health   # → {"ok":true,"db":"up",...}
 ```
 
-On first start the app creates database indexes, the starter catalog
-(pipelines, sources, projects) and the administrator from `ADMIN_USERNAME` /
-`ADMIN_PASSWORD`.
+Fill in `.env.production`: strong Mongo root/app passwords, the matching
+`MONGODB_URI`, `JWT_SECRET` (`openssl rand -hex 48`), `ENCRYPTION_KEY`
+(`openssl rand -hex 32`), `ADMIN_*` and `APP_URL=https://jayesh.malharrealty.com`.
+
+```bash
+chmod 600 .env.production
+chmod +x deploy/vps-deploy.sh
+./deploy/vps-deploy.sh
+```
+
+On first start MongoDB creates the indexes, starter catalog (pipelines, sources,
+projects) and the administrator from `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
 
 > Keep `ENCRYPTION_KEY` safe. It encrypts the Meta token and push keys stored in
 > MongoDB; if it changes, reconnect Meta from Admin → Integrations.
 
-## 4. Nginx + HTTPS
+## 3. GitHub Actions (automatic deploys)
+
+`.github/workflows/deploy.yml` verifies the build and deploys on every push to `main`.
+Set these repository secrets (**Settings → Secrets and variables → Actions**):
+
+| Secret | Value |
+| --- | --- |
+| `VPS_HOST` | `76.13.177.230` |
+| `VPS_USER` | `root` |
+| `VPS_SSH_KEY` | private ed25519 key whose public key is in `/root/.ssh/authorized_keys` on the VPS |
+
+Generate the key pair on the VPS once:
 
 ```bash
-sudo cp deploy/nginx.conf.example /etc/nginx/sites-available/malhar-crm
-sudo nano /etc/nginx/sites-available/malhar-crm   # set your domain
-sudo ln -s /etc/nginx/sites-available/malhar-crm /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d crm.yourdomain.com
+ssh-keygen -t ed25519 -N '' -f /root/.ssh/malhar_deploy
+cat /root/.ssh/malhar_deploy.pub >> /root/.ssh/authorized_keys
+cat /root/.ssh/malhar_deploy          # paste into GitHub secret VPS_SSH_KEY
 ```
 
-Point the domain's DNS **A record** to the VPS IP before running certbot.
+## 4. Containers and data
+
+| Container | Role | Network | Port |
+| --- | --- | --- | --- |
+| `caddy` | HTTPS reverse proxy for all VPS sites | `proxy` | 80, 443 |
+| `jayesh-malharrealty` | Next.js CRM app | `proxy`, `malhar_db` | internal 3000 |
+| `malhar-mongo` | MongoDB 8 with auth + named volume `mongo_data` | `malhar_db` | internal 27017 |
+
+MongoDB is **not** exposed to the public internet. Caddy reaches the app by the
+container name `jayesh-malharrealty` on the `proxy` network; the app reaches
+MongoDB as `mongo:27017` on the private `malhar_db` network.
 
 ## 5. Connect Meta Lead Ads
 
@@ -70,23 +110,20 @@ Point the domain's DNS **A record** to the VPS IP before running certbot.
 4. Use Meta's **Lead Ads Testing Tool** to send a test lead — it appears in the CRM
    within seconds. A background sync every 10 minutes recovers anything a webhook missed.
 
-## 6. Updating
+## 6. Backups
 
-```bash
-cd /var/www/malhar-crm
-git pull
-pnpm install --frozen-lockfile
-pnpm build
-pm2 reload malhar-crm
-```
-
-## 7. Backups
-
-Atlas M10+ has automatic backups. On the free tier, schedule a dump:
+A daily cron dumps MongoDB to `/opt/backups`:
 
 ```bash
 # crontab -e   (daily 02:30)
-30 2 * * * mongodump --uri="$MONGODB_URI" --db=malhar_crm --archive=/var/backups/malhar-$(date +\%F).gz --gzip
+30 2 * * * cd /opt/apps/jayesh-malharrealty && docker compose exec -T mongo sh -c 'mongodump --uri="$MONGODB_URI" --gzip --archive' > /opt/backups/malhar-$(date +\%F).archive.gz && find /opt/backups -name 'malhar-*.archive.gz' -mtime +14 -delete
+```
+
+Restore:
+
+```bash
+cd /opt/apps/jayesh-malharrealty
+docker compose exec -T mongo sh -c 'mongorestore --uri="$MONGODB_URI" --gzip --archive' < /opt/backups/malhar-YYYY-MM-DD.archive.gz
 ```
 
 You can also download everything anytime from **Admin → Export data → All time**.
@@ -95,7 +132,8 @@ You can also download everything anytime from **Admin → Export data → All ti
 
 | Symptom | Fix |
 | --- | --- |
-| `/api/health` fails | Check `pm2 logs malhar-crm`; verify Atlas IP allow-list and `MONGODB_URI`. |
+| `/api/health` fails | `cd /opt/apps/jayesh-malharrealty && docker compose logs --tail=80 crm`; check `MONGODB_URI` and that `malhar-mongo` is healthy. |
+| Caddy 502 / no HTTPS | Confirm DNS A record → `76.13.177.230`, then `cd /opt/proxy && docker compose logs --tail=50 caddy`. |
 | Meta shows "Not subscribed" | Press **Subscribe webhook** on Integrations; confirm the token has `pages_manage_metadata`. |
 | No Chrome notifications | Must be on https; allow notifications via the lock icon; toggle on in **Notifications**. |
-| Locked out after failed logins | Wait 15 minutes (8 failed attempts per user/IP) or `pm2 restart malhar-crm`. |
+| Locked out after failed logins | Wait 15 minutes (8 failed attempts per user/IP) or `docker compose restart crm`. |

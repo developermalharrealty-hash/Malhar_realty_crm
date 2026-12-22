@@ -1,0 +1,68 @@
+# MALHAR REALTY CRM — production stack (jayesh.malharrealty.com)
+# Secrets live in .env.production next to this file (never committed).
+# Caddy on the external `proxy` network routes HTTPS traffic to the `crm` container.
+
+services:
+  mongo:
+    image: mongo:8
+    container_name: malhar-mongo
+    restart: unless-stopped
+    command: ["mongod", "--auth", "--bind_ip_all"]
+    env_file:
+      - .env.production
+    # MONGO_INITDB_ROOT_USERNAME / PASSWORD, MONGO_APP_USER / PASSWORD and
+    # MONGODB_DB are supplied by .env.production via env_file.
+    environment:
+      MONGO_INITDB_DATABASE: malhar_crm
+    volumes:
+      - mongo_data:/data/db
+      - ./deploy/mongo-init.js:/docker-entrypoint-initdb.d/01-init.js:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet -u \"$$MONGO_INITDB_ROOT_USERNAME\" -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"db.adminCommand('ping').ok\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    networks:
+      - malhar_db
+
+  crm:
+    build: .
+    image: malhar-realty-crm:latest
+    container_name: jayesh-malharrealty
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      - proxy
+      - malhar_db
+
+volumes:
+  mongo_data:
+
+networks:
+  proxy:
+    external: true
+  malhar_db:
+    name: malhar_db
