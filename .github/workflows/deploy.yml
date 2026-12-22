@@ -48,6 +48,14 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            "$VPS_USER@$VPS_HOST" \
-            "cd /opt/apps/jayesh-malharrealty && GITHUB_SHA='${GITHUB_SHA}' bash ./deploy/vps-deploy.sh"
+          for attempt in 1 2 3; do
+            echo "Deploy attempt $attempt/3"
+            if ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+                -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ConnectionAttempts=2 \
+                "$VPS_USER@$VPS_HOST" \
+                "cd /opt/apps/jayesh-malharrealty && GITHUB_SHA='${GITHUB_SHA}' bash ./deploy/vps-deploy.sh"; then
+              exit 0
+            fi
+            [ "$attempt" -lt 3 ] && sleep 10
+          done
+          exit 1
