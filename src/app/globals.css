@@ -601,7 +601,7 @@ svg { display: block; }
   width: 100%;
   max-width: 520px;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   background: rgba(255, 255, 255, 0.97);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -672,6 +672,7 @@ svg { display: block; }
   color: var(--muted);
   font-size: 10.5px;
   font-weight: 600;
+  white-space: nowrap;
   border-radius: 12px;
   transition: color 0.15s ease;
 }

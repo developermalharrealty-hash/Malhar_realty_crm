@@ -8,16 +8,10 @@ import { ctx } from '../context.js'
 const S = { cat: 'all', req: 0 }
 
 export function renderVisits(view) {
-  view.innerHTML = `<header class="sub-header">
-      <button class="back-btn" type="button" data-back aria-label="Back">${icon('chevronLeft', 20)}</button>
-      <div class="sub-title"><h2>Visit Done</h2><p>Site visits · projects shown · outcome</p></div>
-      <span style="width:6px"></span>
-    </header>
-    <div class="page">
+  view.innerHTML = `<section aria-label="Visit Done"><div class="page" style="padding-top:12px">
       <div class="chips-scroll" id="visit-tabs"></div>
       <div id="visit-slot"><div class="sk-card" style="height:110px"></div><div class="sk-card" style="height:110px"></div></div>
-    </div>`
-  view.querySelector('[data-back]').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#/leads')))
+    </div></section>`
   ctx.liveRefresh = () => load(view)
   load(view)
 }

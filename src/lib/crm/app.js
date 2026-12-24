@@ -88,7 +88,8 @@ function bottomNavHtml(active) {
   const items = [
     { key: 'leads', label: 'Leads', ico: 'users', href: '#/leads' },
     { key: 'followups', label: 'Follow-ups', ico: 'bell', href: '#/followups' },
-    { key: 'dashboard', label: isAdmin() ? 'Dashboard' : 'My Dashboard', ico: 'grid', href: '#/dashboard' },
+    { key: 'visits', label: 'Visit Done', ico: 'map', href: '#/visits' },
+    { key: 'dashboard', label: 'Dashboard', ico: 'grid', href: '#/dashboard' },
     isAdmin()
       ? { key: 'bookings', label: 'Bookings', ico: 'receipt', href: '#/bookings' }
       : { key: 'my-report', label: 'My Report', ico: 'clipboard', href: '#/my-report' }
@@ -310,11 +311,12 @@ function renderRoute() {
     activeNav = 'leads'
     showNav = false
     headerMode = 'none'
-  } else if (['more', 'notifications', 'visits', 'projects'].includes(seg[0])) {
+  } else if (['more', 'notifications', 'projects'].includes(seg[0])) {
     activeNav = ''
     showNav = false
     headerMode = 'none'
   } else if (seg[0] === 'followups') activeNav = 'followups'
+  else if (seg[0] === 'visits') activeNav = 'visits'
   else if (seg[0] === 'dashboard' || seg[0] === 'reports') activeNav = 'dashboard'
   else if (seg[0] === 'bookings' || seg[0] === 'sales') activeNav = isAdmin() ? 'bookings' : 'dashboard'
   else if (seg[0] === 'my-report') activeNav = isAdmin() ? '' : 'my-report'
