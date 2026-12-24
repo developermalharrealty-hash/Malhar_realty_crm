@@ -61,9 +61,10 @@ function draw(view, body) {
         ${statusBadge()}
       </div>
       ${st.error && !S.connected ? `<div class="form-error" style="margin-top:10px">${icon('alert', 16)}<span>${esc(st.error)}</span></div>` : ''}
+      ${(st.warnings || []).map((w) => `<div class="form-error" style="margin-top:10px">${icon('alert', 16)}<span>${esc(w)}</span></div>`).join('')}
       <div class="info-grid" style="margin-top:12px">
         <div class="info-cell"><div class="info-label">Facebook Page</div><div class="info-value">${esc(S.page_name || '—')}${S.page_id ? `<div style="font-size:10.5px;color:#9aa1ba">${esc(S.page_id)}</div>` : ''}</div></div>
-        <div class="info-cell"><div class="info-label">Webhook</div><div class="info-value">${st.webhook_subscribed ? '<span style="color:#0a8a52">Subscribed</span>' : S.configured ? '<span style="color:#c11f3e">Not subscribed</span>' : '—'}</div></div>
+        <div class="info-cell"><div class="info-label">Webhook</div><div class="info-value">${st.webhook_subscribed && st.app_webhook !== false ? '<span style="color:#0a8a52">Subscribed</span>' : S.configured ? '<span style="color:#c11f3e">Not subscribed</span>' : '—'}</div></div>
         <div class="info-cell"><div class="info-label">Last Meta lead</div><div class="info-value">${S.last_lead_at ? esc(fmtWhen(S.last_lead_at)) : '—'}</div></div>
         <div class="info-cell"><div class="info-label">Last sync</div><div class="info-value">${S.last_sync_at ? esc(fmtWhen(S.last_sync_at)) : '—'}</div></div>
         <div class="info-cell"><div class="info-label">Lead forms</div><div class="info-value">${st.forms_count ?? (S.forms || []).length ?? '—'}</div></div>
@@ -72,28 +73,39 @@ function draw(view, body) {
       ${S.configured ? `<div class="int-actions">
         <button type="button" class="btn btn-ghost btn-sm" data-act="test">${icon('refresh', 14)} Test connection</button>
         <button type="button" class="btn btn-ghost btn-sm" data-act="sync">${icon('download', 14)} Sync last 48h</button>
-        ${!st.webhook_subscribed ? `<button type="button" class="btn btn-ghost btn-sm" data-act="subscribe">${icon('bell', 14)} Subscribe webhook</button>` : ''}
+        ${!st.webhook_subscribed || st.app_webhook === false ? `<button type="button" class="btn btn-ghost btn-sm" data-act="subscribe">${icon('bell', 14)} Subscribe webhook</button>` : ''}
         <button type="button" class="btn btn-ghost btn-sm" data-act="disconnect" style="color:#c11f3e">${icon('x', 14)} Disconnect</button>
       </div>` : ''}
     </section>
 
     <section class="panel">
-      <div class="panel-title">${icon('settings', 14)} ${S.configured ? 'Connection settings' : 'Connect Meta'}</div>
+      <div class="panel-title">${icon('link', 14)} ${S.configured ? 'Reconnect with Facebook' : 'Connect with Facebook'}</div>
+      <div id="fb-err">${S.oauth_error ? formErrorHtml(S.oauth_error) : ''}</div>
+      ${(S.oauth_pages || []).length ? `<div class="field">
+        <label for="fb-page">Choose the Page that runs your lead ads</label>
+        <select class="select" id="fb-page">${S.oauth_pages.map((p) => `<option value="${esc(p.id)}" ${p.id === S.page_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      </div>
+      <button type="button" class="btn btn-primary btn-block" id="fb-select">${icon('check', 16)} Connect this Page</button>` : `<div class="field-row">
+        <div class="field"><label for="meta-app">App ID</label><input class="input" id="meta-app" type="text" inputmode="numeric" autocomplete="off" value="${esc(S.app_id || '')}" /></div>
+        <div class="field"><label for="meta-secret">App Secret</label><input class="input" id="meta-secret" type="password" autocomplete="off" placeholder="${S.app_secret_set ? '•••••••• saved — paste to replace' : 'From Meta App → Settings → Basic'}" /></div>
+      </div>
+      <button type="button" class="btn btn-primary btn-block" id="fb-connect">${icon('link', 16)} Continue with Facebook</button>
+      <p class="field-hint" style="margin-top:10px">Sign in as an admin of the Facebook Page and allow every permission. First add this address in Meta App → <b>Facebook Login → Settings → Valid OAuth Redirect URIs</b>:</p>
+      <div class="int-copy"><code>${esc(S.oauth_redirect_url)}</code>${copyBtn(S.oauth_redirect_url, 'address')}</div>`}
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">${icon('settings', 14)} ${S.configured ? 'Lead settings' : 'Or connect with an access token'}</div>
       <div id="meta-err"></div>
       <div class="field">
         <label for="meta-token">Meta access token (API key)</label>
         <input class="input" id="meta-token" type="password" autocomplete="off" spellcheck="false" placeholder="${S.access_token_masked ? esc(S.access_token_masked) + ' — paste a new token to replace' : 'Paste Page or User access token'}" />
-        <p class="field-hint">Needs <b>leads_retrieval</b>, <b>pages_manage_metadata</b>, <b>pages_show_list</b> and <b>pages_read_engagement</b>. Use a long-lived token (System User token recommended).</p>
+        <p class="field-hint">Needs <b>leads_retrieval</b>, <b>pages_manage_metadata</b>, <b>pages_manage_ads</b>, <b>pages_show_list</b> and <b>pages_read_engagement</b>. Use a long-lived token (System User token recommended).</p>
       </div>
       <div class="field">
         <label for="meta-page">Facebook Page ID</label>
         <input class="input" id="meta-page" type="text" inputmode="numeric" placeholder="e.g. 104523678912345" value="${esc(S.page_id || '')}" />
         <p class="field-hint">Optional for Page tokens — detected automatically.</p>
-      </div>
-      <div class="field">
-        <label for="meta-secret">App Secret (recommended)</label>
-        <input class="input" id="meta-secret" type="password" autocomplete="off" placeholder="${S.app_secret_set ? '•••••••• saved — paste to replace' : 'From Meta App → Settings → Basic'}" />
-        <p class="field-hint">Used to verify that webhook calls really come from Meta.</p>
       </div>
       <div class="field-row">
         <div class="field"><label for="meta-pipeline">Put new leads in</label>
@@ -119,8 +131,9 @@ function draw(view, body) {
     </section>
 
     <section class="panel">
-      <div class="panel-title">${icon('info', 14)} Webhook setup (one time, in Meta Developers)</div>
+      <div class="panel-title">${icon('info', 14)} Webhook details (set up automatically when you connect)</div>
       <ol class="int-steps">
+        <li>Only needed if the Webhook box above says <b>Not subscribed</b>.</li>
         <li>Open <b>developers.facebook.com</b> → your App → <b>Webhooks</b> → choose <b>Page</b>.</li>
         <li>Click <b>Subscribe to this object</b> and paste the Callback URL and Verify token below.</li>
         <li>Subscribe to the <b>leadgen</b> field. Then press <b>Subscribe webhook</b> above.</li>
@@ -148,8 +161,8 @@ function draw(view, body) {
       ${events.length ? `<div class="int-events">${events.map((e) => `<div class="int-event">
           <span class="int-ev-dot ${e.status}"></span>
           <div style="flex:1;min-width:0">
-            <div class="rc-title" style="font-size:12.5px">${esc(e.status === 'created' ? 'Lead imported' : e.status === 'duplicate' ? 'Already in CRM' : e.status === 'ignored' ? 'Ignored (not connected)' : 'Import failed')} <span style="font-weight:600;color:#9aa1ba">· ${esc(e.kind)}</span></div>
-            <div class="rc-sub" style="white-space:normal">${e.error ? esc(e.error) : e.leadgen_id ? 'Meta lead ' + esc(e.leadgen_id) : ''}</div>
+            <div class="rc-title" style="font-size:12.5px">${esc(e.status === 'created' ? 'Lead imported' : e.status === 'test' ? 'Meta test lead received' : e.status === 'duplicate' ? 'Already in CRM' : e.status === 'ignored' ? 'Ignored (not connected)' : 'Import failed')} <span style="font-weight:600;color:#9aa1ba">· ${esc(e.kind)}</span></div>
+            <div class="rc-sub" style="white-space:normal">${e.error ? esc(e.error) : e.status === 'test' ? 'Connection works. Test leads are not added to the CRM.' : e.leadgen_id ? 'Meta lead ' + esc(e.leadgen_id) : ''}</div>
           </div>
           <div style="text-align:right">
             <div class="rc-sub" style="font-size:10.5px">${esc(fmtWhen(e.received_at))}</div>
@@ -159,6 +172,16 @@ function draw(view, body) {
     </section>`
 
   bind(view, body)
+}
+
+/** App ID / Secret, sent only when changed so server-side values stay in charge. */
+function appFields(body) {
+  const id = body.querySelector('#meta-app')?.value.trim()
+  const secret = body.querySelector('#meta-secret')?.value.trim()
+  const out = {}
+  if (id !== undefined && id !== (S.app_id || '')) out.app_id = id
+  if (secret) out.app_secret = secret
+  return out
 }
 
 function bind(view, body) {
@@ -173,13 +196,47 @@ function bind(view, body) {
     })
   )
 
+  const fb = body.querySelector('#fb-connect')
+  fb?.addEventListener('click', async () => {
+    const err = body.querySelector('#fb-err')
+    err.innerHTML = ''
+    const f = appFields(body)
+    if (!f.app_id && !S.app_id) { err.innerHTML = formErrorHtml('Enter the Meta App ID.'); return }
+    if (!f.app_secret && !S.app_secret_set) { err.innerHTML = formErrorHtml('Enter the Meta App Secret.'); return }
+    const original = fb.innerHTML
+    fb.disabled = true
+    fb.innerHTML = '<span class="spinner"></span> Opening Facebook…'
+    try {
+      window.location.href = (await api('/admin/integrations/meta/oauth/start', { method: 'POST', body: f })).url
+    } catch (e) {
+      err.innerHTML = formErrorHtml(e.message || 'Could not open Facebook')
+      fb.disabled = false
+      fb.innerHTML = original
+    }
+  })
+  const pick = body.querySelector('#fb-select')
+  pick?.addEventListener('click', async () => {
+    const original = pick.innerHTML
+    pick.disabled = true
+    pick.innerHTML = '<span class="spinner"></span> Connecting…'
+    try {
+      S = await api('/admin/integrations/meta/oauth/select', { method: 'POST', body: { page_id: body.querySelector('#fb-page').value } })
+      toast(S.connected ? 'Meta connected' : 'Connection problem — see details', S.connected ? 'ok' : 'err')
+      draw(view, body)
+    } catch (e) {
+      body.querySelector('#fb-err').innerHTML = formErrorHtml(e.message || 'Could not connect the Page')
+      pick.disabled = false
+      pick.innerHTML = original
+    }
+  })
+
   const save = body.querySelector('#meta-save')
   save.addEventListener('click', async () => {
     const err = body.querySelector('#meta-err')
     err.innerHTML = ''
     const token = body.querySelector('#meta-token').value.trim()
     const pageId = body.querySelector('#meta-page').value.trim()
-    const secret = body.querySelector('#meta-secret').value.trim()
+    const { app_id, app_secret } = appFields(body)
     if (!S.configured && !token) {
       err.innerHTML = formErrorHtml('Paste your Meta access token.')
       return
@@ -195,7 +252,8 @@ function bind(view, body) {
     }
     if (token) payload.access_token = token
     if (pageId !== (S.page_id || '')) payload.page_id = pageId || null
-    if (secret) payload.app_secret = secret
+    if (app_id !== undefined) payload.app_id = app_id
+    if (app_secret) payload.app_secret = app_secret
     save.disabled = true
     save.innerHTML = '<span class="spinner"></span> Connecting to Meta…'
     try {
@@ -240,7 +298,7 @@ function bind(view, body) {
           const res = await api('/admin/integrations/meta/sync', { method: 'POST', body: { hours: 48 } })
           S = res.settings
           const r = res.result
-          toast(`Sync done: ${r.created} new, ${r.duplicate} already in CRM${r.errors ? `, ${r.errors} errors` : ''}`, r.errors ? 'err' : 'ok')
+          toast(`Sync done: ${r.created} new, ${r.duplicate} already in CRM${r.test ? `, ${r.test} test` : ''}${r.errors ? `, ${r.errors} errors` : ''}`, r.errors ? 'err' : 'ok')
         }
         draw(view, body)
       } catch (e) {

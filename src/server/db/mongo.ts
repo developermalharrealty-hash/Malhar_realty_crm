@@ -131,6 +131,7 @@ async function ensureIndexes(db: Db) {
       { key: { lead_code: 1 }, unique: true },
       { key: { mobile_norm: 1, pipeline_id: 1 } },
       { key: { 'meta.leadgen_id': 1 }, unique: true, partialFilterExpression: { 'meta.leadgen_id': { $type: 'string' } } },
+      { key: { meta_repeat_ids: 1 }, sparse: true },
       { key: { pipeline_id: 1, created_at: -1 } },
       { key: { presales_owner_id: 1, created_at: -1 } },
       { key: { sales_owner_id: 1, created_at: -1 } },

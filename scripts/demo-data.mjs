@@ -5,7 +5,8 @@
 //   node --env-file=.env.local scripts/demo-data.mjs clear   # remove ALL demo data
 //
 // Every document created here carries `demo: true`, so `clear` removes exactly
-// the demo records and never touches real leads or employees.
+// the demo records and never touches real leads or employees. Demo leads that
+// carry a hand-made booking / invoice are kept and listed.
 // ===========================================================================
 import { MongoClient } from 'mongodb'
 import bcrypt from 'bcryptjs'
@@ -26,17 +27,21 @@ const db = client.db(process.env.MONGODB_DB || 'malhar_crm')
 const COLS = ['users', 'leads', 'followups', 'activities', 'calls', 'site_visits', 'sales', 'bookings', 'notifications', 'audit_logs', 'meta_events']
 
 async function clear() {
+  // A demo lead that someone made a real (untagged) invoice on is kept, with its history.
+  const keep = await db.collection('bookings').distinct('lead_id', { demo: { $ne: true } })
   // records people created on demo leads while trying the app (calls, visits…)
-  const demoLeadIds = (await db.collection('leads').find({ demo: true }, { projection: { id: 1 } }).toArray()).map((l) => l.id)
+  const demoLeadIds = await db.collection('leads').distinct('id', { demo: true, id: { $nin: keep } })
   if (demoLeadIds.length) {
     for (const c of ['followups', 'activities', 'calls', 'site_visits', 'sales', 'bookings', 'notifications']) {
       await db.collection(c).deleteMany({ lead_id: { $in: demoLeadIds }, demo: { $ne: true } })
     }
   }
   for (const c of COLS) {
-    const r = await db.collection(c).deleteMany({ demo: true })
+    const r = await db.collection(c).deleteMany({ demo: true, ...(c === 'leads' ? { id: { $nin: keep } } : { lead_id: { $nin: keep } }) })
     console.log(`  removed ${String(r.deletedCount).padStart(4)} demo ${c}`)
   }
+  const kept = await db.collection('leads').find({ demo: true, id: { $in: keep } }, { projection: { id: 1, name: 1 } }).toArray()
+  for (const l of kept) console.log(`  KEPT demo lead #${l.id} (${l.name}) — it has a hand-made booking`)
 }
 
 if (MODE === 'clear') {

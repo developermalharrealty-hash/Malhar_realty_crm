@@ -103,14 +103,17 @@ MongoDB as `mongo:27017` on the private `malhar_db` network.
 
 ## 5. Connect Meta Lead Ads
 
-1. Sign in as admin → menu → **Integrations**.
-2. Paste the Meta access token (System User / Page token with `leads_retrieval`,
-   `pages_manage_metadata`, `pages_show_list`, `pages_read_engagement`), the Page ID
-   and the App Secret → **Save & connect**. The status turns **Connected**.
-3. In **developers.facebook.com → App → Webhooks → Page**, paste the Callback URL
-   and Verify token shown on the Integrations screen and subscribe to `leadgen`.
-4. Use Meta's **Lead Ads Testing Tool** to send a test lead — it appears in the CRM
-   within seconds. A background sync every 10 minutes recovers anything a webhook missed.
+1. In **developers.facebook.com → App → Facebook Login → Settings**, add
+   `https://jayesh.malharrealty.com/api/admin/integrations/meta/oauth/callback`
+   to **Valid OAuth Redirect URIs**.
+2. Sign in to the CRM as admin → menu → **Integrations**. Enter the App ID and App Secret
+   (or set `META_APP_ID` / `META_APP_SECRET` in `.env.production`).
+3. Press **Continue with Facebook**, sign in as an admin of the Page and allow every
+   permission. The CRM saves a Page token and subscribes the `leadgen` webhook itself.
+   A System User / Page token can be pasted instead.
+4. Use Meta's **Lead Ads Testing Tool** to send a test lead. It shows under **Recent Meta
+   activity** as "Meta test lead received" and is not added as a customer. A background sync
+   every 10 minutes recovers anything a webhook missed.
 
 ## 6. Backups
 

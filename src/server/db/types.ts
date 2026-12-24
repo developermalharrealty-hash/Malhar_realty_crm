@@ -172,6 +172,8 @@ export interface ActivityDoc {
   title: string
   detail: string | null
   meta: string | null
+  /** Meta lead ids of later enquiries merged into this lead (so a sync never repeats them). */
+  meta_repeat_ids?: string[]
   created_at: string
 }
 
@@ -280,7 +282,7 @@ export interface MetaEventDoc {
   leadgen_id: string | null
   form_id: string | null
   page_id: string | null
-  status: 'created' | 'duplicate' | 'error' | 'ignored'
+  status: 'created' | 'duplicate' | 'error' | 'ignored' | 'test'
   lead_id: number | null
   error: string | null
 }

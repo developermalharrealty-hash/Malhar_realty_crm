@@ -1638,7 +1638,7 @@ button.row-card { text-align: left; width: 100%; }
 .int-event { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 .int-event:first-child { border-top: 0; }
 .int-ev-dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 5px; flex: none; background: #9aa1ba; }
-.int-ev-dot.created { background: #12a150; }
+.int-ev-dot.created, .int-ev-dot.test { background: #12a150; }
 .int-ev-dot.duplicate { background: #2563eb; }
 .int-ev-dot.error { background: #d72645; }
 

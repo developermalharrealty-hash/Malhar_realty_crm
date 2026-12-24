@@ -29,13 +29,29 @@ export interface MetaStatus {
   page_name: string | null
   token_kind: 'page' | 'user' | 'unknown' | null
   webhook_subscribed: boolean
+  /** App-level webhook points at this CRM (null = App ID / Secret not known). */
+  app_webhook: boolean | null
+  warnings: string[]
   forms_count: number | null
+}
+
+/** One in-progress "Continue with Facebook" login. */
+interface MetaOauth {
+  state: string | null
+  user_id: number
+  expires: number
+  /** Long-lived user token, kept only while the admin picks a Page. */
+  token_enc: string | null
+  pages: { id: string; name: string }[]
+  error: string | null
 }
 
 export interface MetaSettings {
   _id: string
   access_token_enc: string | null
+  app_id?: string | null
   app_secret_enc: string | null
+  oauth?: MetaOauth | null
   page_id: string | null
   page_name: string | null
   verify_token: string
@@ -86,6 +102,11 @@ async function saveMetaSettings(set: Partial<MetaSettings>) {
   await settings.updateOne({ _id: SETTINGS_ID }, { $set: { ...set, updated_at: nowSql() } })
 }
 
+/** App ID + Secret: values saved in the CRM win over the server environment. */
+function appCredentials(s: MetaSettings): { id: string | null; secret: string | null } {
+  return { id: s.app_id || env().metaAppId || null, secret: decryptSecret(s.app_secret_enc) || env().metaAppSecret || null }
+}
+
 export function webhookUrl() {
   return `${env().appUrl}/api/webhooks/meta`
 }
@@ -94,7 +115,8 @@ export function webhookUrl() {
 export async function presentMetaSettings() {
   const s = await getMetaSettings()
   const token = decryptSecret(s.access_token_enc)
-  const secret = decryptSecret(s.app_secret_enc)
+  const app = appCredentials(s)
+  const oauth = s.oauth && s.oauth.expires > Date.now() ? s.oauth : null
   const { metaEvents } = await cols()
   const events = await metaEvents.find({}, { projection: { _id: 0, createdAt: 0 } }).sort({ received_at: -1 }).limit(20).toArray()
   const since = toSql(new Date(Date.now() - 24 * 3600 * 1000))
@@ -107,7 +129,12 @@ export async function presentMetaSettings() {
     enabled: s.enabled,
     connected: !!(token && s.enabled && s.status?.ok),
     access_token_masked: maskSecret(token),
-    app_secret_set: !!secret,
+    app_id: app.id,
+    app_secret_set: !!app.secret,
+    oauth_ready: !!(app.id && app.secret),
+    oauth_redirect_url: oauthRedirectUrl(),
+    oauth_pages: oauth?.token_enc ? oauth.pages : [],
+    oauth_error: oauth?.error || null,
     page_id: s.page_id,
     page_name: s.page_name,
     verify_token: s.verify_token,
@@ -140,9 +167,9 @@ class GraphError extends Error {
 async function graph<T = any>(path: string, token: string, params: Record<string, string> = {}, method: 'GET' | 'POST' | 'DELETE' = 'GET'): Promise<T> {
   const url = new URL(`${env().metaGraphBase}/${env().metaGraphVersion}/${path.replace(/^\//, '')}`)
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
-  url.searchParams.set('access_token', token)
-  const secret = decryptSecret((await getMetaSettings()).app_secret_enc)
-  if (secret) {
+  if (token) url.searchParams.set('access_token', token)
+  const { secret } = appCredentials(await getMetaSettings())
+  if (secret && token) {
     url.searchParams.set('appsecret_proof', crypto.createHmac('sha256', secret).update(token).digest('hex'))
   }
   const ctrl = new AbortController()
@@ -196,7 +223,7 @@ export async function checkMetaConnection(): Promise<MetaStatus> {
   const token = decryptSecret(s.access_token_enc)
   const status: MetaStatus = {
     ok: false, checked_at: nowSql(), error: null, page_id: s.page_id, page_name: s.page_name,
-    token_kind: null, webhook_subscribed: false, forms_count: null,
+    token_kind: null, webhook_subscribed: false, app_webhook: null, warnings: [], forms_count: null,
   }
   if (!token) {
     status.error = 'No access token saved.'
@@ -209,8 +236,15 @@ export async function checkMetaConnection(): Promise<MetaStatus> {
     status.page_id = page.id
     status.page_name = page.name
     status.token_kind = 'page'
-    const subs = await graph<{ data: { subscribed_fields?: string[] }[] }>(`${s.page_id}/subscribed_apps`, token).catch(() => ({ data: [] }))
-    status.webhook_subscribed = (subs.data || []).some((a) => (a.subscribed_fields || []).includes('leadgen'))
+    const app = appCredentials(s)
+    const subs = await graph<{ data: { id?: string; subscribed_fields?: string[] }[] }>(`${s.page_id}/subscribed_apps`, token).catch(() => ({ data: [] }))
+    status.webhook_subscribed = (subs.data || []).some((a) => (!app.id || !a.id || a.id === app.id) && (a.subscribed_fields || []).includes('leadgen'))
+    if (app.id && app.secret) {
+      status.app_webhook = await appWebhookActive(app.id, app.secret).catch(() => null)
+      const missing = await missingScopes(token, app.id, app.secret).catch(() => [])
+      if (missing.length) status.warnings.push(`Permission missing on the token: ${missing.join(', ')}. Connect with Facebook again and allow every permission.`)
+    }
+    if (status.app_webhook === false) status.warnings.push('Meta is not sending leads to this CRM yet. Press “Subscribe webhook”.')
     const forms = await graph<{ data: { id: string; name: string; status: string }[] }>(`${s.page_id}/leadgen_forms`, token, { fields: 'id,name,status', limit: '100' })
     status.forms_count = (forms.data || []).length
     status.ok = true
@@ -225,6 +259,7 @@ export async function checkMetaConnection(): Promise<MetaStatus> {
 export async function connectMeta(input: {
   access_token?: string
   page_id?: string | null
+  app_id?: string | null
   app_secret?: string | null
   default_pipeline_id?: number | null
   default_project_id?: number | null
@@ -235,7 +270,9 @@ export async function connectMeta(input: {
   if (input.app_secret !== undefined && input.app_secret !== null) {
     set.app_secret_enc = input.app_secret ? encryptSecret(input.app_secret) : null
   }
-  if (set.app_secret_enc !== undefined) await saveMetaSettings({ app_secret_enc: set.app_secret_enc })
+  if (input.app_id !== undefined) set.app_id = input.app_id || null
+  // Saved first: every Graph call below is signed with the App Secret.
+  if (set.app_secret_enc !== undefined || set.app_id !== undefined) await saveMetaSettings({ ...set })
 
   const rawToken = input.access_token || decryptSecret(current.access_token_enc)
   if (!rawToken) throw new Error('Please paste the Meta access token.')
@@ -256,11 +293,107 @@ export async function connectMeta(input: {
   return checkMetaConnection()
 }
 
+/** Save App ID / Secret without connecting a Page yet. */
+export async function saveAppCredentials(appId: string | null | undefined, appSecret: string | null | undefined) {
+  const set: Partial<MetaSettings> = {}
+  if (appId !== undefined) set.app_id = appId || null
+  if (appSecret) set.app_secret_enc = encryptSecret(appSecret)
+  if (Object.keys(set).length) await saveMetaSettings(set)
+}
+
+const appToken = (id: string, secret: string) => `${id}|${secret}`
+
+async function appWebhookActive(id: string, secret: string): Promise<boolean> {
+  const res = await graph<{ data: { object: string; callback_url?: string; active?: boolean; fields?: { name: string }[] }[] }>(`${id}/subscriptions`, appToken(id, secret))
+  return (res.data || []).some((x) => x.object === 'page' && x.active !== false && x.callback_url === webhookUrl() && (x.fields || []).some((f) => f.name === 'leadgen'))
+}
+
+/** Point the Meta app's Page webhook at this CRM. Meta calls our GET endpoint back before accepting. */
+async function subscribeApp(s: MetaSettings) {
+  const { id, secret } = appCredentials(s)
+  if (!id || !secret) return
+  if (!webhookUrl().startsWith('https://')) throw new Error('APP_URL must be an https:// address before Meta can send leads.')
+  if (await appWebhookActive(id, secret).catch(() => false)) return
+  await graph(`${id}/subscriptions`, appToken(id, secret), {
+    object: 'page', callback_url: webhookUrl(), verify_token: s.verify_token, fields: 'leadgen', include_values: 'true',
+  }, 'POST')
+}
+
+async function missingScopes(token: string, id: string, secret: string): Promise<string[]> {
+  const res = await graph<{ data: { scopes?: string[] } }>('debug_token', appToken(id, secret), { input_token: token })
+  const have = res.data?.scopes
+  return have ? OAUTH_SCOPES.filter((x) => !have.includes(x)) : []
+}
+
 export async function subscribePage() {
   const s = await getMetaSettings()
   const token = decryptSecret(s.access_token_enc)
   if (!token || !s.page_id) throw new Error('Meta is not connected.')
+  await subscribeApp(s)
   await graph(`${s.page_id}/subscribed_apps`, token, { subscribed_fields: 'leadgen' }, 'POST')
+}
+
+// ---------------------------------------------------------------------------
+// "Continue with Facebook": login → long-lived user token → Page token.
+// Page tokens issued from a long-lived user token have no expiry date.
+// ---------------------------------------------------------------------------
+const OAUTH_SCOPES = ['pages_show_list', 'pages_read_engagement', 'pages_manage_metadata', 'pages_manage_ads', 'leads_retrieval']
+const OAUTH_TTL_MS = 15 * 60 * 1000
+
+export function oauthRedirectUrl() {
+  return `${env().appUrl}/api/admin/integrations/meta/oauth/callback`
+}
+
+export async function startOauth(userId: number): Promise<{ url: string; state: string }> {
+  const { id, secret } = appCredentials(await getMetaSettings())
+  if (!id || !secret) throw new Error('Save the Meta App ID and App Secret first.')
+  const state = randomToken(24)
+  await saveMetaSettings({ oauth: { state, user_id: userId, expires: Date.now() + OAUTH_TTL_MS, token_enc: null, pages: [], error: null } })
+  const url = new URL(`${env().metaDialogBase}/${env().metaGraphVersion}/dialog/oauth`)
+  url.search = new URLSearchParams({
+    client_id: id, redirect_uri: oauthRedirectUrl(), state, response_type: 'code', scope: OAUTH_SCOPES.join(','), auth_type: 'rerequest',
+  }).toString()
+  return { url: url.toString(), state }
+}
+
+/**
+ * Handle Facebook's redirect. The state must match both the stored login and the
+ * browser cookie, and works once. Returns the admin's user id, or null if rejected.
+ */
+export async function finishOauth(q: { state: string; cookie: string; code: string; error: string }): Promise<number | null> {
+  const { settings } = await cols()
+  if (!q.state || !timingSafeEqualStr(q.state, q.cookie)) return null
+  const claimed = (await settings.findOneAndUpdate(
+    { _id: SETTINGS_ID, 'oauth.state': q.state, 'oauth.expires': { $gt: Date.now() } } as any,
+    { $set: { 'oauth.state': null } } as any,
+    { returnDocument: 'after' }
+  )) as unknown as MetaSettings | null
+  if (!claimed?.oauth) return null
+  const oauth = claimed.oauth
+  try {
+    if (q.error || !q.code) throw new Error(q.error || 'Facebook login was cancelled.')
+    const { id, secret } = appCredentials(claimed)
+    if (!id || !secret) throw new Error('Save the Meta App ID and App Secret first.')
+    const short = await graph<{ access_token: string }>('oauth/access_token', '', { client_id: id, client_secret: secret, redirect_uri: oauthRedirectUrl(), code: q.code })
+    const long = await graph<{ access_token: string }>('oauth/access_token', '', { grant_type: 'fb_exchange_token', client_id: id, client_secret: secret, fb_exchange_token: short.access_token })
+    const accounts = await graph<{ data: { id: string; name: string }[] }>('me/accounts', long.access_token, { fields: 'id,name', limit: '100' })
+    const pages = (accounts.data || []).map((p) => ({ id: p.id, name: p.name }))
+    if (!pages.length) throw new Error('No Facebook Page was shared. Connect again and select your Page in the Facebook window.')
+    await saveMetaSettings({ oauth: { ...oauth, state: null, token_enc: encryptSecret(long.access_token), pages } })
+    if (pages.length === 1) await selectOauthPage(pages[0].id)
+  } catch (e: any) {
+    await saveMetaSettings({ oauth: { ...oauth, state: null, token_enc: null, pages: [], error: e?.message || 'Facebook login failed' } })
+  }
+  return oauth.user_id
+}
+
+export async function selectOauthPage(pageId: string) {
+  const { oauth } = await getMetaSettings()
+  const token = oauth && oauth.expires > Date.now() ? decryptSecret(oauth.token_enc) : null
+  if (!token) throw new Error('The Facebook login expired. Connect with Facebook again.')
+  if (!oauth!.pages.some((p) => p.id === pageId)) throw new Error('That Page was not shared with the CRM.')
+  await connectMeta({ access_token: token, page_id: pageId })
+  await saveMetaSettings({ oauth: null })
 }
 
 export async function disconnectMeta() {
@@ -270,7 +403,7 @@ export async function disconnectMeta() {
     await graph(`${s.page_id}/subscribed_apps`, token, {}, 'DELETE').catch(() => {})
   }
   await saveMetaSettings({
-    access_token_enc: null, enabled: false, status: null, forms: [],
+    access_token_enc: null, enabled: false, status: null, forms: [], oauth: null,
   })
 }
 
@@ -282,7 +415,7 @@ export async function setFormProjects(map: Record<string, number | null>) {
 // Webhook signature
 // ---------------------------------------------------------------------------
 export async function verifyWebhookSignature(rawBody: string, header: string | null): Promise<'ok' | 'missing_secret' | 'invalid'> {
-  const secret = decryptSecret((await getMetaSettings()).app_secret_enc)
+  const { secret } = appCredentials(await getMetaSettings())
   if (!secret) return 'missing_secret'
   if (!header || !header.startsWith('sha256=')) return 'invalid'
   const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex')
@@ -325,7 +458,7 @@ async function logEvent(e: Omit<import('../../../db/types').MetaEventDoc, 'recei
 /** Fetch one lead from Meta and store it. Idempotent. */
 export async function ingestLeadgen(leadgenId: string, kind: 'webhook' | 'sync', hint: { form_id?: string | null; page_id?: string | null; prefetched?: GraphLead } = {}) {
   const c = await cols()
-  const already = await c.leads.findOne({ 'meta.leadgen_id': leadgenId }, { projection: { id: 1 } })
+  const already = await c.leads.findOne({ $or: [{ 'meta.leadgen_id': leadgenId }, { meta_repeat_ids: leadgenId }] }, { projection: { id: 1 } })
   if (already) {
     if (kind === 'webhook') await logEvent({ kind, leadgen_id: leadgenId, form_id: hint.form_id || null, page_id: hint.page_id || null, status: 'duplicate', lead_id: already.id, error: null })
     return { status: 'duplicate' as const, lead_id: already.id }
@@ -346,6 +479,16 @@ export async function ingestLeadgen(leadgenId: string, kind: 'webhook' | 'sync',
       [fieldValue(fields, 'first_name'), fieldValue(fields, 'last_name')].filter(Boolean).join(' ')
     const phone = fieldValue(fields, 'phone_number', 'phone', 'mobile', 'mobile_number')
     const email = fieldValue(fields, 'email', 'email_address')
+
+    // Meta's Lead Ads Testing Tool fills every field with "<test lead: dummy data for …>".
+    // Report it as a successful test instead of adding a fake customer.
+    if (/^<test lead:/i.test(phone) || (!phone && /^<test lead:/i.test(fullName))) {
+      if (!(await c.metaEvents.findOne({ leadgen_id: leadgenId, status: 'test' }))) {
+        await logEvent({ kind, leadgen_id: leadgenId, form_id: gl.form_id || hint.form_id || null, page_id: hint.page_id || s.page_id, status: 'test', lead_id: null, error: null })
+      }
+      return { status: 'test' as const, lead_id: null }
+    }
+
     const extra = fields
       .filter((f) => !KNOWN_FIELDS.has(f.name.toLowerCase()))
       .map((f) => `${f.name.replace(/_/g, ' ')}: ${(f.values || []).join(', ')}`)
@@ -392,7 +535,12 @@ export async function ingestLeadgen(leadgenId: string, kind: 'webhook' | 'sync',
     )
 
     if (!result.created) {
-      // Same person enquired again (same mobile in this pipeline).
+      // Same person enquired again (same mobile in this pipeline). Claiming the Meta id
+      // first means webhook retries and later syncs never repeat the alert.
+      const claim = result.lead.meta?.leadgen_id === leadgenId
+        ? null
+        : await c.leads.updateOne({ id: result.lead.id, meta_repeat_ids: { $ne: leadgenId } }, { $addToSet: { meta_repeat_ids: leadgenId } })
+      if (!claim?.modifiedCount) return { status: 'duplicate' as const, lead_id: result.lead.id }
       await recordReEnquiry(result.lead, 'meta', [formName && `Form: ${formName}`, gl.campaign_name && `Campaign: ${gl.campaign_name}`, extra].filter(Boolean).join('\n') || null)
       await logEvent({ kind, leadgen_id: leadgenId, form_id: formId, page_id: meta.page_id, status: 'duplicate', lead_id: result.lead.id, error: null })
       return { status: 'duplicate' as const, lead_id: result.lead.id }
@@ -403,7 +551,9 @@ export async function ingestLeadgen(leadgenId: string, kind: 'webhook' | 'sync',
     return { status: 'created' as const, lead_id: result.lead.id }
   } catch (e: any) {
     const msg = e?.message || 'Failed to import lead'
-    await logEvent({ kind, leadgen_id: leadgenId, form_id: hint.form_id || null, page_id: hint.page_id || null, status: 'error', lead_id: null, error: msg })
+    // The sync retries a failing lead every 10 minutes: log the same problem only once.
+    const known = kind === 'sync' && (await c.metaEvents.findOne({ leadgen_id: leadgenId, status: 'error', error: msg }))
+    if (!known) await logEvent({ kind, leadgen_id: leadgenId, form_id: hint.form_id || null, page_id: hint.page_id || null, status: 'error', lead_id: null, error: msg })
     if (kind === 'webhook') {
       await notifyAdmins({ type: 'system', title: 'Meta lead import failed', body: `${msg} (lead ${leadgenId}). It will be retried by the automatic sync.`, url: '/#/admin/integrations' })
     }
@@ -420,7 +570,7 @@ export async function syncRecentLeads(hours = 48) {
   const forms = await graph<{ data: { id: string; name: string; status: string }[] }>(`${s.page_id}/leadgen_forms`, token, { fields: 'id,name,status', limit: '100' })
   const formList = forms.data || []
   await saveMetaSettings({ forms: formList.map((f) => ({ id: f.id, name: f.name, status: f.status })) })
-  const totals = { forms: formList.length, fetched: 0, created: 0, duplicate: 0, errors: 0 }
+  const totals = { forms: formList.length, fetched: 0, created: 0, duplicate: 0, test: 0, errors: 0 }
   for (const form of formList) {
     let after: string | null = null
     for (let page = 0; page < 20; page++) {
@@ -443,6 +593,7 @@ export async function syncRecentLeads(hours = 48) {
         const r = await ingestLeadgen(gl.id, 'sync', { form_id: form.id, page_id: s.page_id, prefetched: { ...gl, form_id: gl.form_id || form.id } })
         if (r.status === 'created') totals.created++
         else if (r.status === 'duplicate') totals.duplicate++
+        else if (r.status === 'test') totals.test++
         else if (r.status === 'error') totals.errors++
       }
       after = res.paging?.next ? res.paging?.cursors?.after || null : null
