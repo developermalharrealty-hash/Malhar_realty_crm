@@ -5,7 +5,7 @@ import 'server-only'
 import { authenticate, requireRole } from './core/auth'
 import { Router, clientIp, errorResponse, json, type RequestCtx } from './core/http'
 import { env } from './config/env'
-import { cols, getDb } from './db/mongo'
+import { bumpRevision, cols, getDb } from './db/mongo'
 import { registerAuthRoutes } from './domains/auth/routes'
 import { registerBookingRoutes } from './domains/bookings/routes'
 import { registerCatalogRoutes } from './domains/catalog/routes'
@@ -63,6 +63,20 @@ registerExportRoutes(router)
 registerBookingRoutes(router)
 registerPrivacyRoutes(router)
 
+// Lightweight poll used by every open screen (see startLive in app.js).
+router.get('/live', async (ctx) => {
+  const me = await authenticate(ctx.req)
+  const { counters, notifications } = await cols()
+  const [rev, unread] = await Promise.all([
+    counters.findOne({ _id: 'revision' }),
+    notifications.countDocuments({ user_id: me.id, read_at: null }),
+  ])
+  return json({ rev: rev?.seq || 0, unread })
+})
+
+/** Writes that change nothing other people can see. */
+const SILENT_WRITES = new Set(['auth', 'notifications', 'privacy'])
+
 router.get('/admin/audit', async (ctx) => {
   const me = await authenticate(ctx.req)
   requireRole(me, 'admin')
@@ -94,7 +108,9 @@ export async function dispatch(req: Request, segments: string[]): Promise<Respon
     }
     const url = new URL(req.url)
     const ctx: RequestCtx = { req, method, url, query: url.searchParams, params: matched.params, body, ip: clientIp(req) }
-    return await matched.handler(ctx)
+    const res = await matched.handler(ctx)
+    if (method !== 'GET' && res.status < 400 && !SILENT_WRITES.has(segments[0])) await bumpRevision()
+    return res
   } catch (e) {
     return errorResponse(e)
   }

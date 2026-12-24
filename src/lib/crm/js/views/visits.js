@@ -18,6 +18,7 @@ export function renderVisits(view) {
       <div id="visit-slot"><div class="sk-card" style="height:110px"></div><div class="sk-card" style="height:110px"></div></div>
     </div>`
   view.querySelector('[data-back]').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#/leads')))
+  ctx.liveRefresh = () => load(view)
   load(view)
 }
 

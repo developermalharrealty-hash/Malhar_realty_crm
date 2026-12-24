@@ -10,6 +10,7 @@ import {
   icon, esc, toast, openSheet, closeSheet, errorState, emptyState, formErrorHtml,
   inr, amountInWords, debounce, fmtDateShort, statusChip
 } from '../ui.js'
+import { ctx } from '../context.js'
 import { renderSales } from './sales.js'
 
 const S = { period: 'fy', status: '', req: 0 }
@@ -83,6 +84,7 @@ function renderList(slot) {
   slot.querySelector('[data-company]').addEventListener('click', () => openCompanySheet())
   slot.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { S.period = b.dataset.p; renderList(slot) }))
   slot.querySelectorAll('[data-s]').forEach((b) => b.addEventListener('click', () => { S.status = b.dataset.s; renderList(slot) }))
+  ctx.liveRefresh = () => loadList(slot)
   loadList(slot)
 }
 

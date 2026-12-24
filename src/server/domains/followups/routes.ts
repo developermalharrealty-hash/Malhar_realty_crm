@@ -39,6 +39,7 @@ export function presentFollowups(list: FollowupDoc[], leads: Map<number, Pick<Le
       presales_owner_id: l?.presales_owner_id ?? null,
       sales_owner_id: l?.sales_owner_id ?? null,
       mobile_masked: l ? maskMobile(l.mobile) : '—',
+      mobile: l ? l.mobile : '',
       is_today: pending && f.due_at >= start && f.due_at < end,
       is_overdue: pending && f.due_at < start,
     }

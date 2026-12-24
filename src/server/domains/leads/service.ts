@@ -7,7 +7,7 @@
 import 'server-only'
 import { badRequest, conflict, forbidden, isValidEmail, normaliseMobile, notFound, str } from '../../core/http'
 import { istDate, istRangeToUtc, nowSql } from '../../core/time'
-import { cols, nextId } from '../../db/mongo'
+import { bumpRevision, cols, nextId } from '../../db/mongo'
 import {
   CHANNEL_LABELS, CLOSED_STATUSES, LEAD_STATUSES,
   type ActivityDoc, type LeadChannel, type LeadDoc, type LeadMetaInfo, type LeadStatus, type UserDoc,
@@ -428,6 +428,7 @@ export async function createLead(input: CreateLeadInput, actor: Actor, opts: Cre
     actorId
   )
 
+  await bumpRevision()
   return { lead, created: true }
 }
 
@@ -442,4 +443,5 @@ export async function recordReEnquiry(lead: LeadDoc, channel: LeadChannel, detai
     body: `#${lead.lead_code} enquired again via ${CHANNEL_LABELS[channel]}`,
     lead_id: lead.id,
   })
+  await bumpRevision()
 }

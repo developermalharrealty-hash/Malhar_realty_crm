@@ -4,7 +4,7 @@
 import { state, api, can, buildQuery } from '../api.js'
 import {
   icon, esc, toast, initials, openSheet, closeSheet, confirmSheet, statusChip,
-  fmtDate, fmtWhen, fmtDateShort, dayMonth, dueBucket, avatarColor, skeletonCards,
+  fmtDate, fmtMobile, fmtWhen, fmtDateShort, dayMonth, dueBucket, avatarColor, skeletonCards,
   emptyState, errorState, formErrorHtml
 } from '../ui.js'
 import { ctx } from '../context.js'
@@ -32,6 +32,7 @@ export function renderFollowups(view) {
   </section>`
 
   bindTabs(view)
+  ctx.liveRefresh = () => fetchFollowups(view)
   fetchFollowups(view)
 }
 
@@ -94,7 +95,7 @@ function cardHtml(f) {
         ${statusChip(f.lead_status)}
       </div>
       <div class="fu-sub">
-        <span>Lead #${esc(f.lead_code)}</span><span>·</span><span>${esc(f.mobile_masked)}</span>
+        <span>Lead #${esc(f.lead_code)}</span><span>·</span><span>${esc(fmtMobile(f.mobile) || '—')}</span>
       </div>
       ${f.note ? `<div class="fu-note-line">${esc(f.note)}</div>` : ''}
       <div class="fu-when-row">

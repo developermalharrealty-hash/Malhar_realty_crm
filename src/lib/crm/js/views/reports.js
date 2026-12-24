@@ -39,6 +39,7 @@ export function renderReports(view) {
     })
   })
 
+  ctx.liveRefresh = () => fetchReports(view)
   fetchReports(view)
 }
 

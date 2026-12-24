@@ -340,6 +340,7 @@ function renderRoute() {
   }
 
   // ---------- view renderers ----------
+  ctx.liveRefresh = null // each live screen sets its own
   try {
     switch (seg[0]) {
       case 'leads':
@@ -420,20 +421,22 @@ let lastUnread = null
 async function refreshUnread() {
   if (!state.token) return
   try {
-    const { unread } = await api('/notifications/unread-count')
-    if (lastUnread !== null && unread > lastUnread) {
-      markLeadsDirty()
-      announceNewNotifications(unread - lastUnread)
-    }
-    lastUnread = unread
-    ctx.unread = unread
-    const badge = document.getElementById('hdr-badge')
-    if (badge) {
-      badge.hidden = !unread
-      badge.textContent = unread > 99 ? '99+' : String(unread)
-    }
+    applyUnread((await api('/notifications/unread-count')).unread)
   } catch (e) {
     /* non-fatal */
+  }
+}
+function applyUnread(unread) {
+  if (lastUnread !== null && unread > lastUnread) {
+    markLeadsDirty()
+    announceNewNotifications(unread - lastUnread)
+  }
+  lastUnread = unread
+  ctx.unread = unread
+  const badge = document.getElementById('hdr-badge')
+  if (badge) {
+    badge.hidden = !unread
+    badge.textContent = unread > 99 ? '99+' : String(unread)
   }
 }
 ctx.refreshUnread = refreshUnread
@@ -453,15 +456,40 @@ async function announceNewNotifications(count) {
     toast(latest ? latest.title : `${count} new notification${count === 1 ? '' : 's'}`, urgent ? 'err' : 'ok')
   }
 }
-setInterval(() => {
-  if (document.visibilityState === 'visible') {
-    refreshUnread()
-    refreshFollowupsBadge()
+// ---------------------------------------------------------------------------
+// Live data: every 5 seconds ask the server whether anything changed, and
+// reload the open screen in place only when it did.
+// ---------------------------------------------------------------------------
+const LIVE_MS = 5000
+let liveKey = null // what the open screen shows; null = unknown, so the first tick refreshes once
+let liveBusy = false
+async function liveTick() {
+  if (liveBusy || !state.token || !state.user || document.visibilityState !== 'visible') return
+  liveBusy = true
+  try {
+    const { rev, unread } = await api('/live', { timeout: 8000 })
+    applyUnread(unread)
+    const key = `${rev}:${unread}`
+    // Wait while a form is open or text is being selected; the next tick tries again.
+    if (key !== liveKey && !document.querySelector('.sheet-backdrop') && !String(window.getSelection())) {
+      refreshFollowupsBadge()
+      if (!ctx.liveRefresh) markLeadsDirty()
+      // false or an error = not refreshed yet, so the next tick tries again
+      else if ((await ctx.liveRefresh()) === false) return
+      liveKey = key
+    }
+  } catch (e) {
+    /* offline or restarting: try again on the next tick */
+  } finally {
+    liveBusy = false
   }
-}, 30000)
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') refreshUnread()
-})
+}
+setInterval(liveTick, LIVE_MS)
+// "Due today" and "overdue" also change with the clock alone.
+setInterval(() => {
+  if (document.visibilityState === 'visible') refreshFollowupsBadge()
+}, 60000)
+document.addEventListener('visibilitychange', liveTick)
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => {
     const d = e.data || {}
@@ -591,6 +619,7 @@ ctx.onLoggedIn = async () => {
   root().innerHTML = shellHtml()
   lastRouteKey = ''
   lastUnread = null
+  liveKey = null
   currentHash = location.hash
   renderRoute()
   refreshFollowupsBadge()

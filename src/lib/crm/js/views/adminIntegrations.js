@@ -4,6 +4,7 @@
 //  • Meta Lead Ads (Facebook & Instagram ads)
 // ===========================================================================
 import { state, api } from '../api.js'
+import { ctx } from '../context.js'
 import { icon, esc, toast, fmtWhen, errorState, formErrorHtml, confirmSheet, sourceLogo } from '../ui.js'
 
 let S = null
@@ -24,7 +25,18 @@ export async function loadIntegrations(view, root) {
     FORMS = forms.forms || []
     root.innerHTML = `<div class="form-sec">Lead forms</div><div id="forms-slot"></div><div class="form-sec" style="margin-top:16px">Meta Lead Ads</div><div id="meta-slot"></div>`
     drawForms(root.querySelector('#forms-slot'))
-    draw(view, root.querySelector('#meta-slot'))
+    const slot = root.querySelector('#meta-slot')
+    draw(view, slot)
+    // Show arriving Meta leads live, but never redraw over settings being edited.
+    let edited = false
+    slot.addEventListener('input', () => { edited = true })
+    ctx.liveRefresh = async () => {
+      if (edited || slot.contains(document.activeElement)) return
+      const next = await api('/admin/integrations/meta')
+      if (edited || !slot.isConnected || JSON.stringify(next) === JSON.stringify(S)) return
+      S = next
+      draw(view, slot)
+    }
     return
   } catch (e) {
     const body = root

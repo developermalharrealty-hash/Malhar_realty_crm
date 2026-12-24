@@ -97,6 +97,19 @@ export async function nextId(name: string): Promise<number> {
   return res!.seq
 }
 
+/**
+ * Shared "something changed" number. Open browsers poll it every few seconds and
+ * reload their screen only when it moves. Never fails the calling operation.
+ */
+export async function bumpRevision() {
+  try {
+    const { counters } = await cols()
+    await counters.updateOne({ _id: 'revision' }, { $inc: { seq: 1 } }, { upsert: true })
+  } catch (e) {
+    console.error('[live] revision not updated', (e as Error).message)
+  }
+}
+
 /** Strip Mongo's _id before sending documents to the client. */
 export function clean<T extends Record<string, any>>(doc: T | null): Omit<T, '_id'> | null {
   if (!doc) return null

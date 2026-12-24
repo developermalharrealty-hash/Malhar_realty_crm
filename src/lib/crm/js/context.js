@@ -17,6 +17,8 @@ export const ctx = {
       location.hash = target
     }
   },
+  /** silent reload of the open screen, set by each view; null = screen has nothing live */
+  liveRefresh: null,
   /** pipeline_id query param for the current session (admins may switch) */
   pipelineParam() {
     if (!state.user || state.user.role !== 'admin') return null

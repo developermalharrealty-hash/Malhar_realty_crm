@@ -62,6 +62,7 @@ export function renderAdmin(view, tab) {
 
   bindBack(view)
   view.querySelector('[data-admin-add]')?.addEventListener('click', () => openAddSheet(view))
+  if (['employees', 'sources', 'projects', 'pipelines'].includes(currentTab)) ctx.liveRefresh = () => loadTab(view)
   loadTab(view)
 }
 

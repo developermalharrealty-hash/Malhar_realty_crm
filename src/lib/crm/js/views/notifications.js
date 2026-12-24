@@ -55,6 +55,7 @@ export function renderNotifications(view) {
     setTimeout(() => playChime('urgent', true), 1100)
   })
   renderPushPanel(view)
+  ctx.liveRefresh = () => load(view)
   load(view)
 }
 

@@ -4,7 +4,7 @@
 import { state, api, can, loadMeta, buildQuery, defaultFilters, activeFilterCount } from '../api.js'
 import {
   icon, esc, toast, initials, openSheet, statusChip, emptyState, errorState,
-  skeletonCards, fmtDate, debounce, avatarColor, STATUS_META, STATUS_ORDER, sourceLogo
+  skeletonCards, fmtDate, fmtMobile, debounce, avatarColor, STATUS_META, STATUS_ORDER, sourceLogo
 } from '../ui.js'
 import { ctx } from '../context.js'
 
@@ -77,7 +77,7 @@ function leadCardHtml(lead) {
       <div class="lc-col">
         <div class="lc-field">
           <span class="lc-label">Mobile</span>
-          <span class="lc-value is-mobile">${esc(lead.mobile_masked || '—')}</span>
+          <span class="lc-value is-mobile">${esc(fmtMobile(lead.mobile) || '—')}</span>
         </div>
         <div class="lc-field">
           <span class="lc-label">Source</span>
@@ -224,6 +224,7 @@ export function renderLeads(view) {
   `
 
   bindLeadsEvents(view)
+  ctx.liveRefresh = () => refreshLeads(view)
 
   if (wasDirty || (!S.loading && S.items.length === 0 && !S.error)) {
     fetchLeads(view, wasDirty)
@@ -335,6 +336,31 @@ async function fetchLeads(view, replace = false) {
     if (slot) slot.innerHTML = errorState(S.error)
     decorate(view)
   }
+}
+
+/** Background refresh: same filters, same number of loaded cards, no skeleton. */
+async function refreshLeads(view) {
+  if (S.loading || S.loadingMore) return false
+  const reqId = ++S.requestId
+  const limit = Math.min(200, Math.max(PAGE_SIZE, S.page * PAGE_SIZE))
+  if (S.items.length > limit) { dirty = true; return } // very long list: reload on next visit
+  const data = await api('/leads' + buildQuery({ ...currentQuery(), limit }))
+  if (reqId !== S.requestId || S.loadingMore) return false
+  S.items = data.leads || []
+  S.counts = data.counts || S.counts
+  S.sources = data.sources || []
+  S.total = data.total || 0
+  S.hasMore = !!data.has_more
+  S.error = null
+  dirty = false
+  const chips = view.querySelector('#lead-chips')
+  if (chips) chips.innerHTML = chipsHtml()
+  bindChips(view)
+  const srcRow = view.querySelector('.sources-row')
+  if (srcRow) srcRow.outerHTML = sourcesRowHtml()
+  const slot = view.querySelector('#lead-list-slot')
+  if (slot) slot.innerHTML = listHtml()
+  decorate(view)
 }
 
 async function loadMore(view) {

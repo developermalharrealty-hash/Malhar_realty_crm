@@ -50,6 +50,8 @@ export class ApiError extends Error {
 
 export async function api(path, opts = {}) {
   const { method = 'GET', body, raw = false } = opts
+  // A stuck read must not freeze the screen. Writes and downloads are never cut short.
+  const timeout = opts.timeout || (method === 'GET' && !raw ? 30000 : 0)
   const headers = {}
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (state.token) headers['Authorization'] = 'Bearer ' + state.token
@@ -60,6 +62,7 @@ export async function api(path, opts = {}) {
       method,
       headers,
       credentials: 'same-origin',
+      signal: timeout ? AbortSignal.timeout(timeout) : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined
     })
   } catch (e) {
@@ -82,6 +85,7 @@ export async function api(path, opts = {}) {
     try {
       data = await res.json()
     } catch (e) {
+      if (e && e.name === 'TimeoutError') throw new ApiError('Network error. Please check your connection and try again.', 0)
       data = null
     }
   }

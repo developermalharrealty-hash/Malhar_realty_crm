@@ -140,7 +140,7 @@ export function registerLeadRoutes(r: Router) {
     )
 
     return json({
-      leads: docs.map((d) => ({ ...presentLead(d as LeadDoc, lk), followup_due: dueIds.has(d.id) })),
+      leads: docs.map((d) => ({ ...presentLead(d as LeadDoc, lk, { withMobile: true }), followup_due: dueIds.has(d.id) })),
       total,
       page,
       limit,

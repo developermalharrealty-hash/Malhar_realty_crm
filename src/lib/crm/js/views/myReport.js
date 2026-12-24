@@ -3,6 +3,7 @@
 // ===========================================================================
 import { api, isAdmin, buildQuery } from '../api.js'
 import { icon, esc, errorState, fmtTime, avatarColor, initials, CALL_OUTCOMES, VISIT_CATEGORIES, STATUS_META } from '../ui.js'
+import { ctx } from '../context.js'
 
 const S = { date: null, userId: null, req: 0 }
 
@@ -49,6 +50,7 @@ export function renderMyReport(view) {
     if (e.target.value) { S.date = e.target.value > istToday() ? istToday() : e.target.value; renderMyReport(view) }
   })
   view.querySelector('[data-team-back]')?.addEventListener('click', () => { S.userId = null; renderMyReport(view) })
+  ctx.liveRefresh = () => load(view)
   load(view)
 }
 

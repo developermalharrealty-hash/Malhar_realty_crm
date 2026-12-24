@@ -7,23 +7,24 @@
 import { state, api, can, isAdmin, loadMeta } from '../api.js'
 import {
   icon, esc, toast, initials, openSheet, closeSheet, confirmSheet, statusChip, sourceLogo,
-  fmtDate, fmtWhen, fmtDateShort, dayMonth, toLocalInput, avatarColor, formErrorHtml,
+  fmtDate, fmtMobile, fmtWhen, fmtDateShort, dayMonth, toLocalInput, avatarColor, formErrorHtml,
   STATUS_META, STATUS_ORDER, CLOSED_STATUSES, NOTE_REQUIRED, CALL_OUTCOMES, VISIT_CATEGORIES, dueBucket, emptyState
 } from '../ui.js'
 import { ctx } from '../context.js'
 
 let currentId = null
 let data = null
-let showMobile = false
+let showMobile = true
 let loadError = null
 
 export function renderLeadDetail(view, id) {
   if (String(id) !== String(currentId)) {
     currentId = id
     data = null
-    showMobile = false
+    showMobile = true
     loadError = null
   }
+  ctx.liveRefresh = () => load(view, id)
 
   if (!data && !loadError) {
     view.innerHTML = `<header class="sub-header">
@@ -51,7 +52,7 @@ export function renderLeadDetail(view, id) {
   const c = data.can || {}
   const color = avatarColor(lead.avatar_color, lead.name)
   const closed = CLOSED_STATUSES.includes(lead.status)
-  const mobileDisplay = showMobile && lead.mobile ? lead.mobile : lead.mobile_masked
+  const mobileDisplay = showMobile && lead.mobile ? fmtMobile(lead.mobile) : lead.mobile_masked
   const pendingFu = (data.followups || []).filter((f) => f.status === 'pending')
   const req = data.action_required
   const visits = data.visits || []
@@ -463,7 +464,7 @@ function openCallSheet(view, id, lead) {
   openSheet({
     title: 'How did the call go?',
     bodyHtml: `<div id="call-err"></div>
-      <div class="call-target">${sourceLogo(lead.source_icon || 'other', 22)}<b>${esc(lead.name)}</b><span>${esc(showMobile ? lead.mobile : lead.mobile_masked)}</span>
+      <div class="call-target">${sourceLogo(lead.source_icon || 'other', 22)}<b>${esc(lead.name)}</b><span>${esc(showMobile ? fmtMobile(lead.mobile) : lead.mobile_masked)}</span>
         <a class="btn btn-green btn-sm" href="tel:${esc(lead.mobile || '')}" id="call-dial">${icon('phone', 14)} Dial</a></div>
       <div class="field"><label>Call outcome *</label>
         <div class="outcome-grid" id="call-outcomes">${CALL_OUTCOMES.map((o) => `<button type="button" class="outcome-opt tone-${o.tone}" data-outcome="${esc(o.key)}">${icon(o.icon, 16)}<span>${esc(o.key)}</span></button>`).join('')}</div>

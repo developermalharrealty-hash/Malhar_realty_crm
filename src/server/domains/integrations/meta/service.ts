@@ -14,7 +14,7 @@ import crypto from 'node:crypto'
 import { env } from '../../../config/env'
 import { decryptSecret, encryptSecret, maskSecret, randomToken, timingSafeEqualStr } from '../../../core/crypto'
 import { nowSql, toSql } from '../../../core/time'
-import { cols } from '../../../db/mongo'
+import { bumpRevision, cols } from '../../../db/mongo'
 import type { LeadMetaInfo } from '../../../db/types'
 import { createLead, recordReEnquiry } from '../../leads/service'
 import { notifyAdmins } from '../../notifications/service'
@@ -453,6 +453,7 @@ const KNOWN_FIELDS = new Set(['full_name', 'first_name', 'last_name', 'name', 'p
 async function logEvent(e: Omit<import('../../../db/types').MetaEventDoc, 'received_at' | 'createdAt'>) {
   const { metaEvents } = await cols()
   await metaEvents.insertOne({ ...e, received_at: nowSql(), createdAt: new Date() }).catch(() => {})
+  await bumpRevision()
 }
 
 /** Fetch one lead from Meta and store it. Idempotent. */

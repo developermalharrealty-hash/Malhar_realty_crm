@@ -16,6 +16,7 @@ export function renderProjects(view) {
     <div class="page" id="proj-body"><div class="sk-card" style="height:80px"></div><div class="sk-card" style="height:80px"></div></div>`
   view.querySelector('[data-back]').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#/leads')))
   view.querySelector('[data-add]').addEventListener('click', () => openProjectSheet(view, null))
+  ctx.liveRefresh = () => load(view)
   load(view)
 }
 
