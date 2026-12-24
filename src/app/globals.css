@@ -1703,7 +1703,6 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .lc-flags { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 50px; }
 .flag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; }
 .flag-due { background: #ffe3e9; color: #c11f3e; }
-.flag-new { background: #fff1d6; color: #a15c07; }
 .flag-visit { background: #d9f5ef; color: #0f766e; }
 
 /* Lead detail */
@@ -1774,6 +1773,14 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .visit-cat-opt b::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--vc); }
 .visit-cat-opt span { display: block; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
 .visit-cat-opt.selected { border-color: var(--vc); background: color-mix(in srgb, var(--vc) 9%, #fff); }
+/* Visit Done: one card per row on phones, two on tablets, three on computers */
+.visit-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+@media (min-width: 700px) { .visit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .visit-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; } }
+.visit-grid .visit-card { display: flex; flex-direction: column; }
+.visit-grid .vc-foot { margin-top: auto; padding-top: 9px; }
+.vc-foot > span:first-child { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.vc-foot > span:first-child svg { flex: none; }
 .visit-card { display: block; text-decoration: none; color: inherit; background: var(--card); border-radius: var(--radius-lg); padding: 12px 14px; box-shadow: var(--shadow-card); }
 .vc-top { display: flex; align-items: center; gap: 10px; }
 .vc-head { flex: 1; min-width: 0; }

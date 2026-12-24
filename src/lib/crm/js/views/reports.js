@@ -142,8 +142,7 @@ const BOXES = [
   { key: 'visits', label: 'Visit Done', ico: 'map', color: '#0d9488' },
   { key: 'Not Searching', label: 'Not Searching', ico: 'xCircle' },
   { key: 'Win', label: 'Won', ico: 'checkCircle' },
-  { key: 'Lost', label: 'Lost', ico: 'alert' },
-  { key: 'untouched', label: 'Action needed', ico: 'lock', color: '#d72645' }
+  { key: 'Lost', label: 'Lost', ico: 'alert' }
 ]
 
 function renderBody(view) {
@@ -157,7 +156,7 @@ function renderBody(view) {
   const conv = s.conversion_rate || 0
   const t = s.today || {}
 
-  const boxVal = (k) => (k === 'all' ? total : k === 'visits' ? s.visited_leads || 0 : k === 'untouched' ? s.untouched || 0 : sc[k] || 0)
+  const boxVal = (k) => (k === 'all' ? total : k === 'visits' ? s.visited_leads || 0 : sc[k] || 0)
   const boxes = BOXES.map((b) => {
     const color = b.color || (STATUS_META[b.key] ? STATUS_META[b.key].color : '#157a6b')
     const v = boxVal(b.key)

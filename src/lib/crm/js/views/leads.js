@@ -12,9 +12,9 @@ const PAGE_SIZE = 15
 
 const S = {
   filters: defaultFilters(),
-  category: 'all', // 'all' | a status | 'visits' | 'untouched'
+  category: 'all', // 'all' | a status | 'visits'
   items: [],
-  counts: { all: 0, visits: 0, untouched: 0 },
+  counts: { all: 0, visits: 0 },
   sources: [],
   total: 0,
   page: 1,
@@ -34,13 +34,12 @@ export function markLeadsDirty() {
 
 function currentQuery() {
   const f = S.filters
-  const special = ['all', 'visits', 'untouched'].includes(S.category)
+  const special = ['all', 'visits'].includes(S.category)
   const statusList = special ? f.status : [S.category]
   return {
     search: f.search,
     status: statusList,
     visit: S.category === 'visits' ? 1 : null,
-    untouched: S.category === 'untouched' ? 1 : null,
     source_id: f.source_id,
     channel: f.channel,
     presales_owner_id: f.presales_owner_id,
@@ -68,9 +67,8 @@ function leadCardHtml(lead) {
       </div>
       ${statusChip(lead.status)}
     </div>
-    ${lead.followup_due || lead.untouched ? `<div class="lc-flags">
+    ${lead.followup_due ? `<div class="lc-flags">
       ${lead.followup_due ? `<span class="flag flag-due">${icon('bell', 11)} Follow-up due</span>` : ''}
-      ${lead.untouched ? `<span class="flag flag-new">${icon('alert', 11)} Action needed</span>` : ''}
       ${lead.visit_count ? `<span class="flag flag-visit">${icon('map', 11)} Visited</span>` : ''}
     </div>` : lead.visit_count ? `<div class="lc-flags"><span class="flag flag-visit">${icon('map', 11)} ${esc(lead.last_visit_category || 'Visited')}</span></div>` : ''}
     <div class="lc-grid">
@@ -108,7 +106,6 @@ function chipsHtml() {
   const st = (k) => ({ key: k, label: k, count: c[k] || 0, color: STATUS_META[k].color })
   const items = [
     { key: 'all', label: 'All leads', count: c.all || 0, color: '#157a6b' },
-    ...(c.untouched ? [{ key: 'untouched', label: 'Action needed', count: c.untouched, color: '#d72645' }] : []),
     st('New'), st('Hot'), st('Warm'), st('Cold'), st('Ringing'), st('Out of Service'),
     { key: 'visits', label: 'Visit Done', count: c.visits || 0, color: '#0d9488' },
     st('Not Searching'), st('Win'), st('Lost')
@@ -131,7 +128,7 @@ function activeFilterChipsHtml() {
   const add = (key, label) => chips.push(`<span class="af-chip">${esc(label)}<button type="button" data-clear-filter="${key}" aria-label="Remove filter">${icon('x', 12)}</button></span>`)
   if (f.source_id) add('source_id', 'Source: ' + (meta.sources.find((s) => s.id === f.source_id)?.name || f.source_id))
   if (f.channel) add('channel', 'Via: ' + (CHANNELS.find((x) => x.key === f.channel)?.label || f.channel))
-  if (f.status.length && ['all', 'visits', 'untouched'].includes(S.category)) add('status', 'Status: ' + f.status.join(', '))
+  if (f.status.length && ['all', 'visits'].includes(S.category)) add('status', 'Status: ' + f.status.join(', '))
   if (f.presales_owner_id) add('presales_owner_id', 'Owner: ' + (meta.employees.find((e) => e.id === f.presales_owner_id)?.name || f.presales_owner_id))
   if (f.project_id) add('project_id', 'Project: ' + (meta.projects.find((p) => p.id === f.project_id)?.name || f.project_id))
   if (f.lead_code) add('lead_code', 'Lead #' + f.lead_code)

@@ -37,7 +37,7 @@ async function load(view) {
       slot.innerHTML = `<div class="panel">${emptyState({ iconName: 'map', title: 'No site visits yet', text: 'Open a lead and tap “Visit done” after the customer visits a project.' })}</div>`
       return
     }
-    slot.innerHTML = `<div class="list-gap">${list.map((v) => {
+    slot.innerHTML = `<div class="visit-grid">${list.map((v) => {
       const cat = VISIT_CATEGORIES.find((c) => c.key === v.category) || { color: '#157a6b' }
       const l = v.lead || { name: 'Lead', lead_code: v.lead_id }
       return `<a class="visit-card" href="#/lead/${v.lead_id}">
