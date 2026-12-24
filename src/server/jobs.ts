@@ -10,7 +10,7 @@ import os from 'node:os'
 import { env } from './config/env'
 import { nowSql, toSql } from './core/time'
 import { cols } from './db/mongo'
-import { getMetaSettings, syncRecentLeads } from './domains/integrations/meta/service'
+import { catchUpSync, getMetaSettings } from './domains/integrations/meta/service'
 import { notifyUsers } from './domains/notifications/service'
 
 const OWNER = `${os.hostname()}:${process.pid}`
@@ -62,7 +62,7 @@ export async function runMetaSync() {
   if (!s.enabled || !s.access_token_enc) return
   if (!(await acquireLease('meta-sync', 9 * 60_000))) return
   try {
-    const result = await syncRecentLeads(6)
+    const result = await catchUpSync()
     if (result.created) console.log(`[jobs] meta sync imported ${result.created} missed lead(s)`)
   } catch (e: any) {
     console.warn('[jobs] meta sync failed:', e?.message)

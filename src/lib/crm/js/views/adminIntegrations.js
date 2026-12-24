@@ -83,7 +83,8 @@ function draw(view, body) {
       </div>
       ${S.configured ? `<div class="int-actions">
         <button type="button" class="btn btn-ghost btn-sm" data-act="test">${icon('refresh', 14)} Test connection</button>
-        <button type="button" class="btn btn-ghost btn-sm" data-act="sync">${icon('download', 14)} Sync last 48h</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-act="sync">${icon('download', 14)} Fetch leads now</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-act="sync-all">${icon('clock', 14)} Import last 90 days</button>
         ${!st.webhook_subscribed || st.app_webhook === false ? `<button type="button" class="btn btn-ghost btn-sm" data-act="subscribe">${icon('bell', 14)} Subscribe webhook</button>` : ''}
         <button type="button" class="btn btn-ghost btn-sm" data-act="disconnect" style="color:#c11f3e">${icon('x', 14)} Disconnect</button>
       </div>` : ''}
@@ -101,7 +102,7 @@ function draw(view, body) {
         <div class="field"><label for="meta-secret">App Secret</label><input class="input" id="meta-secret" type="password" autocomplete="off" placeholder="${S.app_secret_set ? '•••••••• saved — paste to replace' : 'From Meta App → Settings → Basic'}" /></div>
       </div>
       <button type="button" class="btn btn-primary btn-block" id="fb-connect">${icon('link', 16)} Continue with Facebook</button>
-      <p class="field-hint" style="margin-top:10px">Sign in as an admin of the Facebook Page and allow every permission. First add this address in Meta App → <b>Facebook Login → Settings → Valid OAuth Redirect URIs</b>:</p>
+      <p class="field-hint" style="margin-top:10px">Sign in as an admin of the Facebook Page and allow every permission. First add <b>${esc(location.hostname)}</b> in Meta App → <b>Settings → Basic → App domains</b>, and this address in <b>Facebook Login → Settings → Valid OAuth Redirect URIs</b>:</p>
       <div class="int-copy"><code>${esc(S.oauth_redirect_url)}</code>${copyBtn(S.oauth_redirect_url, 'address')}</div>`}
     </section>
 
@@ -288,30 +289,43 @@ function bind(view, body) {
         })
         return
       }
-      const original = b.innerHTML
-      b.disabled = true
-      b.innerHTML = '<span class="spinner"></span> Working…'
-      try {
-        if (act === 'test') {
-          S = await api('/admin/integrations/meta/test', { method: 'POST' })
-          toast(S.connected ? 'Connection OK' : 'Connection problem — see details', S.connected ? 'ok' : 'err')
-        } else if (act === 'subscribe') {
-          S = await api('/admin/integrations/meta/subscribe', { method: 'POST' })
-          toast('Page subscribed to lead webhooks', 'ok')
-        } else if (act === 'sync') {
-          const res = await api('/admin/integrations/meta/sync', { method: 'POST', body: { hours: 48 } })
-          S = res.settings
-          const r = res.result
-          toast(`Sync done: ${r.created} new, ${r.duplicate} already in CRM${r.test ? `, ${r.test} test` : ''}${r.errors ? `, ${r.errors} errors` : ''}`, r.errors ? 'err' : 'ok')
-        }
-        draw(view, body)
-      } catch (e) {
-        toast(e.message || 'Request failed', 'err')
-        b.disabled = false
-        b.innerHTML = original
+      if (act === 'sync-all') {
+        confirmSheet({
+          title: 'Import last 90 days?',
+          message: 'Every Facebook/Instagram lead from the last 90 days that is not in the CRM yet will be added as a new lead and divided equally between the presales team. They will get a notification for each lead.',
+          confirmLabel: 'Import',
+          onConfirm: () => run(b, 'sync', 24 * 90)
+        })
+        return
       }
+      await run(b, act, 48)
     })
   )
+
+  async function run(b, act, hours) {
+    const original = b.innerHTML
+    b.disabled = true
+    b.innerHTML = '<span class="spinner"></span> Working…'
+    try {
+      if (act === 'test') {
+        S = await api('/admin/integrations/meta/test', { method: 'POST' })
+        toast(S.connected ? 'Connection OK' : 'Connection problem — see details', S.connected ? 'ok' : 'err')
+      } else if (act === 'subscribe') {
+        S = await api('/admin/integrations/meta/subscribe', { method: 'POST' })
+        toast('Page subscribed to lead webhooks', 'ok')
+      } else if (act === 'sync') {
+        const res = await api('/admin/integrations/meta/sync', { method: 'POST', body: { hours } })
+        S = res.settings
+        const r = res.result
+        toast(`Sync done: ${r.created} new, ${r.duplicate} already in CRM${r.test ? `, ${r.test} test` : ''}${r.errors ? `, ${r.errors} errors` : ''}`, r.errors ? 'err' : 'ok')
+      }
+      draw(view, body)
+    } catch (e) {
+      toast(e.message || 'Request failed', 'err')
+      b.disabled = false
+      b.innerHTML = original
+    }
+  }
 
   body.querySelector('#forms-save')?.addEventListener('click', async () => {
     const map = {}

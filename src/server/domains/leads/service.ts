@@ -195,8 +195,8 @@ export async function assertCanClose(user: UserDoc, lead: LeadDoc) {
 // ---------------------------------------------------------------------------
 // Automatic distribution — every new lead goes to the eligible presales
 // employee who has received the FEWEST auto-assigned leads today (IST), no
-// matter which platform it came from. Ties rotate, so 3 leads across 3 people
-// always end up 1-1-1.
+// matter which platform it came from. On a tie, whoever has waited longest since
+// their last auto lead is next, so the split also stays equal across days.
 // ---------------------------------------------------------------------------
 export async function distributionPool() {
   const c = await cols()
@@ -226,9 +226,26 @@ export async function pickDistributedOwner(): Promise<number | null> {
   const counts = await autoAssignedToday(pool.map((u) => u.id))
   const min = Math.min(...pool.map((u) => counts.get(u.id) || 0))
   const tied = pool.filter((u) => (counts.get(u.id) || 0) === min)
-  // A shared rotating counter breaks ties, so simultaneous leads spread out.
-  const res = await c.counters.findOneAndUpdate({ _id: 'rr' }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' })
-  return tied[(res!.seq - 1) % tied.length].id
+  const last = await c.leads
+    .aggregate<{ _id: number; id: number }>([
+      { $match: { presales_owner_id: { $in: tied.map((u) => u.id) }, assigned_via: 'auto' } },
+      { $group: { _id: '$presales_owner_id', id: { $max: '$id' } } },
+    ])
+    .toArray()
+  const lastLead = new Map(last.map((r) => [r._id, r.id]))
+  return tied.reduce((a, b) => ((lastLead.get(b.id) || 0) < (lastLead.get(a.id) || 0) ? b : a)).id
+}
+
+/**
+ * Leads are saved one after another: leads arriving in the same second each see
+ * the previous one, so nobody gets two in a row and a mobile is never added twice.
+ * Kept on globalThis because Next.js loads this module once per route.
+ */
+const lock = globalThis as unknown as { __malharLeadQueue?: Promise<unknown> }
+function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
+  const run = (lock.__malharLeadQueue || Promise.resolve()).then(job)
+  lock.__malharLeadQueue = run.catch(() => {})
+  return run
 }
 
 // ---------------------------------------------------------------------------
@@ -299,6 +316,12 @@ const CHANNEL_NOTIFY: Record<LeadChannel, { type: 'lead_new' | 'meta_lead' | 'fo
 }
 
 export async function createLead(input: CreateLeadInput, actor: Actor, opts: CreateLeadOptions): Promise<CreateLeadResult> {
+  const res = await oneAtATime(() => saveLead(input, actor, opts))
+  if (res.created) await announceLead(res.lead, actor, opts)
+  return res
+}
+
+async function saveLead(input: CreateLeadInput, actor: Actor, opts: CreateLeadOptions): Promise<CreateLeadResult> {
   const c = await cols()
   const fallbackName = opts.channel === 'manual' ? '' : `${CHANNEL_LABELS[opts.channel]} lead`
   const name = str(input.name, 120) || fallbackName
@@ -375,7 +398,12 @@ export async function createLead(input: CreateLeadInput, actor: Actor, opts: Cre
     }
     throw e
   }
+  return { lead, created: true }
+}
 
+/** Activity entry + notifications for a lead that was just saved. */
+async function announceLead(lead: LeadDoc, actor: Actor, opts: CreateLeadOptions) {
+  const { id, assigned_via: assignedVia } = lead
   const lk = await loadLookups()
   const srcName = lead.source_id ? lk.sources.get(lead.source_id)?.name : null
   const ownerName = userName(lk, lead.presales_owner_id)
@@ -417,7 +445,6 @@ export async function createLead(input: CreateLeadInput, actor: Actor, opts: Cre
   )
 
   await bumpRevision()
-  return { lead, created: true }
 }
 
 /** Same person enquired again through a form / ad: log it and alert the owners. */

@@ -285,7 +285,10 @@ export async function connectMeta(input: {
 
   // Subscribe the page to leadgen webhooks (best effort; status shows result).
   await subscribePage().catch(() => {})
-  return checkMetaConnection()
+  const status = await checkMetaConnection()
+  // Just connected: fetch recent leads now instead of waiting for the next sync.
+  if (input.access_token && status.ok) void catchUpSync().catch((e) => console.warn('[meta] first sync failed:', e?.message))
+  return status
 }
 
 /** Save App ID / Secret without connecting a Page yet. */
@@ -597,6 +600,13 @@ export async function syncRecentLeads(hours = 48) {
   }
   await saveMetaSettings({ last_sync_at: nowSql() })
   return totals
+}
+
+/** Sync everything since the last sync (at least 6 hours, 48 the first time), so downtime never loses a lead. */
+export async function catchUpSync() {
+  const { last_sync_at } = await getMetaSettings()
+  const gap = last_sync_at ? (Date.now() - Date.parse(last_sync_at.replace(' ', 'T') + 'Z')) / 3600_000 + 1 : 48
+  return syncRecentLeads(Math.min(24 * 90, Math.max(6, Math.ceil(gap))))
 }
 
 export async function markWebhookReceived() {
