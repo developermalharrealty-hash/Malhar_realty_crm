@@ -82,7 +82,7 @@ export function registerReportRoutes(r: Router) {
     const isAdmin = user.role === 'admin'
     const period = ctx.query.get('period') || 'all'
     const range = rangeFromQuery(ctx.query)
-    const scope = leadScope(user, ctx.query.get('pipeline_id'))
+    const scope = leadScope(user)
     const match: Record<string, any> = { ...scope }
     if (range) match.created_at = { $gte: range.start, $lt: range.end }
     const c = await cols()
@@ -187,7 +187,7 @@ export function registerReportRoutes(r: Router) {
       const valueAgg = wonIds.length
         ? await c.sales.aggregate<{ v: number }>([{ $match: { lead_id: { $in: wonIds }, outcome: 'Won' } }, { $group: { _id: null, v: { $sum: '$deal_value' } } }]).toArray()
         : []
-      out.pipeline_value = valueAgg[0]?.v || 0
+      out.booked_value = valueAgg[0]?.v || 0
     }
     return json(out)
   })
@@ -231,7 +231,7 @@ export function registerReportRoutes(r: Router) {
     const user = await authenticate(ctx.req)
     requireRole(user, 'admin')
     const c = await cols()
-    const scope = leadScope(user, ctx.query.get('pipeline_id'))
+    const scope = leadScope(user)
     const range = rangeFromQuery(ctx.query)
     const sf: Record<string, any> = {}
     if (Object.keys(scope).length) sf.lead_id = { $in: await c.leads.find(scope, { projection: { _id: 0, id: 1 } }).map((l) => l.id).toArray() }

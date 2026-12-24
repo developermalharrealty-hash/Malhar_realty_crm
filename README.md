@@ -20,7 +20,7 @@ src/
     domains/
       auth/                    → login, logout, me, change password
       users/                   → employees (admin creates every login), lead transfer
-      catalog/                 → pipelines, sources, sub-sources, projects
+      catalog/                 → sources, sub-sources, projects
       leads/                   → lead service (validation, duplicate protection,
                                  round-robin assignment, activity log) + routes
       followups/               → scheduling, completion, IST day buckets
@@ -37,7 +37,7 @@ public/sw.js                   → service worker (offline shell + push)
 
 ## Lead safety
 
-- One lead per mobile number per pipeline (normalised: `+91`, `0`, spaces ignored).
+- One lead per mobile number (normalised: `+91`, `0`, spaces ignored).
 - Meta leads are idempotent on the Meta lead id (unique index) — webhook retries and
   syncs never duplicate; a repeat enquiry is logged on the existing lead.
 - A periodic sync re-reads recent Meta form leads, so a missed webhook is recovered.
@@ -50,7 +50,7 @@ public/sw.js                   → service worker (offline shell + push)
 | --- | --- |
 | Administrator | Everything: employees, catalog, integrations, export, audit log, assign leads |
 | Presales | Own leads only: create, edit, follow-ups, status, remarks |
-| Sales | Pipeline leads: follow-ups, status, record sales |
+| Sales | All leads: follow-ups, status, record sales |
 
 All permissions are enforced on the server.
 

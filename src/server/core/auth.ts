@@ -53,7 +53,7 @@ export function requireRole(user: UserDoc, ...roles: Role[]) {
 export const ROLE_PERMISSIONS: Record<Role, string[]> = {
   admin: [
     'employees.manage', 'followups.manage', 'leads.assign', 'leads.create', 'leads.edit',
-    'leads.reveal_mobile', 'leads.view_all', 'pipelines.manage', 'projects.manage', 'remarks.add',
+    'leads.reveal_mobile', 'leads.view_all', 'projects.manage', 'remarks.add',
     'reports.view_all', 'sales.record', 'sources.manage', 'status.update', 'integrations.manage', 'data.export',
     'bookings.manage', 'privacy.manage',
   ],

@@ -4,7 +4,6 @@
 import { state, api, setSession } from '../api.js'
 import { icon, esc, toast, formErrorHtml } from '../ui.js'
 import { disablePush } from '../push.js'
-import { ctx } from '../context.js'
 
 let deferredPrompt = null
 window.addEventListener('beforeinstallprompt', (e) => {
@@ -46,7 +45,6 @@ export function renderMore(view) {
         <div class="info-grid">
           <div class="info-cell"><div class="info-label">Version</div><div class="info-value">1.0.0</div></div>
           <div class="info-cell"><div class="info-label">Type</div><div class="info-value">Progressive Web App</div></div>
-          <div class="info-cell"><div class="info-label">Pipeline</div><div class="info-value">${esc(ctx.activePipeline().name)}</div></div>
           <div class="info-cell"><div class="info-label">Username</div><div class="info-value">${esc(u.username)}</div></div>
         </div>
       </section>

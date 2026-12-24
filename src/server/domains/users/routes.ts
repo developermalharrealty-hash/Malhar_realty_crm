@@ -5,7 +5,7 @@
 import 'server-only'
 import { audit, authenticate, requireRole } from '../../core/auth'
 import {
-  Router, badRequest, conflict, intId, isValidEmail, json, notFound, requireIntId, str,
+  Router, badRequest, conflict, isValidEmail, json, notFound, requireIntId, str,
 } from '../../core/http'
 import { hashPassword, passwordProblem } from '../../core/password'
 import { nowSql } from '../../core/time'
@@ -17,13 +17,11 @@ const USERNAME_RE = /^[A-Za-z0-9._@-]{3,60}$/
 
 async function presentEmployees(filter: Record<string, unknown> = {}) {
   const c = await cols()
-  const [users, pipelines, presalesCounts, salesCounts] = await Promise.all([
+  const [users, presalesCounts, salesCounts] = await Promise.all([
     c.users.find(filter, { projection: { _id: 0, password_hash: 0 } }).sort({ active: -1, name: 1 }).toArray(),
-    c.pipelines.find({}, { projection: { _id: 0 } }).toArray(),
     c.leads.aggregate<{ _id: number; n: number }>([{ $group: { _id: '$presales_owner_id', n: { $sum: 1 } } }]).toArray(),
     c.leads.aggregate<{ _id: number; n: number }>([{ $group: { _id: '$sales_owner_id', n: { $sum: 1 } } }]).toArray(),
   ])
-  const pm = new Map(pipelines.map((p) => [p.id, p]))
   const pc = new Map(presalesCounts.map((x) => [x._id, x.n]))
   const sc = new Map(salesCounts.map((x) => [x._id, x.n]))
   return users.map((u) => ({
@@ -34,8 +32,6 @@ async function presentEmployees(filter: Record<string, unknown> = {}) {
     phone: u.phone,
     role: u.role,
     active: u.active ? 1 : 0,
-    pipeline_id: u.pipeline_id,
-    pipeline_name: pm.get(u.pipeline_id)?.name || '',
     receives_leads: u.role === 'presales' && u.receives_leads !== false ? 1 : 0,
     last_login_at: u.last_login_at,
     created_at: u.created_at,
@@ -80,8 +76,6 @@ export function registerUserRoutes(r: Router) {
     if (email && !isValidEmail(email)) throw badRequest('Please enter a valid email address.')
     const role = parseRole(b.role || 'presales')
     const c = await cols()
-    const pipelineId = intId(b.pipeline_id) || 1
-    if (!(await c.pipelines.findOne({ id: pipelineId }))) throw badRequest('Pipeline not found')
     if (await c.users.findOne({ username_lc: username.toLowerCase() })) throw conflict('This username is already taken.')
 
     const now = nowSql()
@@ -94,7 +88,6 @@ export function registerUserRoutes(r: Router) {
       phone,
       role,
       active: true,
-      pipeline_id: pipelineId,
       receives_leads: b.receives_leads === undefined ? true : !!b.receives_leads,
       password_hash: await hashPassword(password),
       token_version: 0,
@@ -163,11 +156,6 @@ export function registerUserRoutes(r: Router) {
       set.active = active
     }
     if (b.receives_leads !== undefined) set.receives_leads = !!b.receives_leads
-    if (b.pipeline_id !== undefined && b.pipeline_id !== null) {
-      const pid = requireIntId(b.pipeline_id, 'pipeline')
-      if (!(await c.pipelines.findOne({ id: pid }))) throw badRequest('Pipeline not found')
-      set.pipeline_id = pid
-    }
     if (b.password) {
       const problem = passwordProblem(String(b.password))
       if (problem) throw badRequest(problem)

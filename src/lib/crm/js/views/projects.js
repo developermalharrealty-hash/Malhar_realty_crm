@@ -1,7 +1,7 @@
 // ===========================================================================
 // MALHAR REALTY CRM — Projects (everyone can view and add; admins edit)
 // ===========================================================================
-import { api, loadMeta, buildQuery } from '../api.js'
+import { api, loadMeta } from '../api.js'
 import { icon, esc, toast, openSheet, closeSheet, errorState, emptyState, formErrorHtml, STATUS_META } from '../ui.js'
 import { ctx } from '../context.js'
 
@@ -23,7 +23,7 @@ export function renderProjects(view) {
 async function load(view) {
   const body = view.querySelector('#proj-body')
   try {
-    const data = await api('/projects' + buildQuery({ pipeline_id: ctx.pipelineParam() }))
+    const data = await api('/projects')
     canEdit = !!data.can_edit
     const list = data.projects || []
     if (!list.length) {

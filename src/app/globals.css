@@ -201,7 +201,7 @@ svg { display: block; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.hdr-sub .hdr-pipe-dot {
+.hdr-sub .hdr-dot {
   width: 5px; height: 5px; border-radius: 50%;
   background: #8df0b6;
   box-shadow: 0 0 0 3px rgba(141, 240, 182, 0.22);
@@ -1374,9 +1374,9 @@ svg { display: block; }
 .drawer-item .di-count { margin-left: auto; font-size: 11px; font-weight: 700; color: var(--muted); }
 .drawer-foot { margin-top: auto; padding: 12px 16px calc(16px + var(--safe-bottom)); border-top: 1px solid var(--line); }
 
-/* pipeline switcher */
-.pipeline-list { display: flex; flex-direction: column; gap: 8px; }
-.pipeline-opt {
+/* option list (source filter) */
+.opt-list { display: flex; flex-direction: column; gap: 8px; }
+.opt-row {
   display: flex; align-items: center; gap: 10px;
   padding: 11px 12px;
   border-radius: 12px;
@@ -1387,9 +1387,9 @@ svg { display: block; }
   font-size: 13px;
   color: var(--ink-2);
 }
-.pipeline-opt .po-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-.pipeline-opt .po-meta { margin-left: auto; font-size: 11px; color: var(--muted); font-weight: 600; }
-.pipeline-opt.selected { border-color: var(--brand); background: var(--brand-tint); }
+.opt-row .po-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.opt-row .po-meta { margin-left: auto; font-size: 11px; color: var(--muted); font-weight: 600; }
+.opt-row.selected { border-color: var(--brand); background: var(--brand-tint); }
 
 /* --------------------------------------------------------------------------
    Follow-ups view
@@ -1699,7 +1699,7 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .src-stack .src-logo { margin-left: -6px; box-shadow: 0 0 0 2px #fff; }
 .src-stack .src-logo:first-child { margin-left: 0; }
 .lh-src .src-logo { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.5); }
-.pipeline-opt .src-logo { margin-right: 2px; }
+.opt-row .src-logo { margin-right: 2px; }
 
 /* Lead card flags */
 .lc-flags { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 50px; }
@@ -1870,7 +1870,6 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .pc-stats b { display: block; font-size: 16px; color: var(--ink); }
 
 /* Admin: distribution, settings rows, forms */
-.dist-pipe { margin: 8px 0 4px; font-size: 11px; font-weight: 700; color: var(--brand-deep); }
 .dist-row { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
 .dist-row .dist-name { width: 90px; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dist-row .bar-track { flex: 1; }

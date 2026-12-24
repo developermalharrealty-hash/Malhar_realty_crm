@@ -57,7 +57,7 @@ async function fetchFollowups(view, showSkeleton = false) {
   if (slot && showSkeleton) slot.innerHTML = `<div class="list-gap">${skeletonCards(3)}</div>`
 
   try {
-    const data = await api('/followups' + buildQuery({ bucket: S.bucket, pipeline_id: ctx.pipelineParam() }))
+    const data = await api('/followups' + buildQuery({ bucket: S.bucket }))
     if (reqId !== S.requestId) return
     S.items = data.followups || []
     S.counts = data.counts || S.counts

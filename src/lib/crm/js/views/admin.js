@@ -1,6 +1,6 @@
 // ===========================================================================
 // MALHAR REALTY CRM — Admin screens (employees & distribution, sources,
-// projects, pipelines, privacy shield, integrations, export)
+// projects, privacy shield, integrations, export)
 // ===========================================================================
 import { state, api, loadMeta, isAdmin } from '../api.js'
 import {
@@ -20,7 +20,7 @@ const ROLE_LABEL = { admin: 'Administrator', presales: 'Presales Employee', sale
 // Entry
 // ---------------------------------------------------------------------------
 export function renderAdmin(view, tab) {
-  currentTab = tab || 'employees'
+  currentTab = tab && tab !== 'pipelines' ? tab : 'employees' // old bookmarks
   if (!isAdmin()) {
     view.innerHTML = `<header class="sub-header">
         <button class="back-btn" type="button" data-admin-back aria-label="Back">${icon('chevronLeft', 20)}</button>
@@ -41,7 +41,6 @@ export function renderAdmin(view, tab) {
     employees: { title: 'Employees', sub: 'Team, roles & lead distribution' },
     sources: { title: 'Lead Sources', sub: 'Where leads come from' },
     projects: { title: 'Projects', sub: 'Property projects' },
-    pipelines: { title: 'Pipelines', sub: 'Sales pipelines' },
     integrations: { title: 'Integrations', sub: 'Meta, website & bio forms' },
     export: { title: 'Export data', sub: 'Download CRM data by date' },
     privacy: { title: 'Privacy Shield', sub: 'Protect customer data on screen' }
@@ -62,7 +61,7 @@ export function renderAdmin(view, tab) {
 
   bindBack(view)
   view.querySelector('[data-admin-add]')?.addEventListener('click', () => openAddSheet(view))
-  if (['employees', 'sources', 'projects', 'pipelines'].includes(currentTab)) ctx.liveRefresh = () => loadTab(view)
+  if (['employees', 'sources', 'projects'].includes(currentTab)) ctx.liveRefresh = () => loadTab(view)
   loadTab(view)
 }
 
@@ -82,7 +81,6 @@ async function loadTab(view) {
     if (currentTab === 'employees') await loadEmployees(view, body)
     else if (currentTab === 'sources') await loadSources(view, body)
     else if (currentTab === 'projects') await loadProjects(view, body)
-    else if (currentTab === 'pipelines') await loadPipelines(view, body)
     else if (currentTab === 'integrations') await loadIntegrations(view, body)
     else if (currentTab === 'export') loadExport(view, body)
     else if (currentTab === 'privacy') await loadPrivacy(view, body)
@@ -109,7 +107,7 @@ async function loadEmployees(view, body) {
         <span class="rc-main">
           <span class="rc-title">${esc(e.name)} ${!e.active ? '<span class="pill grey" style="margin-left:4px;font-size:9.5px">Inactive</span>' : ''}</span>
           <span class="rc-sub">${esc(ROLE_LABEL[e.role] || e.role)} · ${esc(e.username)} · ${e.presales_leads + e.sales_leads} leads</span>
-          <span class="rc-sub" style="font-size:10.5px">${e.last_login_at ? 'Last login ' + esc(fmtWhen(e.last_login_at)) : 'Never logged in'}${e.pipeline_name ? ' · ' + esc(e.pipeline_name) : ''}${e.role === 'presales' && e.active ? (e.receives_leads === false ? ' · <b style="color:#b42318">Auto leads off</b>' : ' · <b style="color:#0f8a4b">Gets auto leads</b>') : ''}</span>
+          <span class="rc-sub" style="font-size:10.5px">${e.last_login_at ? 'Last login ' + esc(fmtWhen(e.last_login_at)) : 'Never logged in'}${e.role === 'presales' && e.active ? (e.receives_leads === false ? ' · <b style="color:#b42318">Auto leads off</b>' : ' · <b style="color:#0f8a4b">Gets auto leads</b>') : ''}</span>
         </span>
         <span class="rc-right">${icon('chevronRight', 16)}</span>
       </button>`
@@ -123,16 +121,13 @@ async function loadEmployees(view, body) {
 
 function distributionHtml(d) {
   if (!d) return ''
-  const groups = (d.pipelines || []).filter((p) => p.members.length)
+  const members = d.members || []
+  const max = Math.max(1, ...members.map((m) => m.today))
   return `<section class="panel dist-panel">
     <div class="panel-title">${icon('swap', 14)} Auto lead distribution <span class="panel-extra">today</span></div>
     <p class="muted-p" style="margin:0 0 8px">Every new lead from Meta, website, bio forms or manual entry (when no owner is chosen) is given to the presales person with the fewest auto-assigned leads today — so 3 leads for 3 people means 1 each.</p>
-    ${groups.length ? groups.map((g) => {
-      const max = Math.max(1, ...g.members.map((m) => m.today))
-      return `${groups.length > 1 ? `<div class="dist-pipe">${esc(g.pipeline_name)}</div>` : ''}
-        ${g.members.map((m) => `<div class="dist-row"><span class="dist-name">${esc(m.name)}</span>
-          <span class="bar-track"><span class="bar-fill" style="width:${Math.max(4, Math.round((m.today / max) * 100))}%"></span></span><b>${m.today}</b></div>`).join('')}`
-    }).join('') : `<p class="muted-p">No presales employees are receiving leads. Turn on “Receives auto-distributed leads” for at least one presales employee.</p>`}
+    ${members.length ? members.map((m) => `<div class="dist-row"><span class="dist-name">${esc(m.name)}</span>
+          <span class="bar-track"><span class="bar-fill" style="width:${Math.max(4, Math.round((m.today / max) * 100))}%"></span></span><b>${m.today}</b></div>`).join('') : `<p class="muted-p">No presales employees are receiving leads. Turn on “Receives auto-distributed leads” for at least one presales employee.</p>`}
     ${(d.excluded || []).length ? `<p class="muted-p" style="margin:8px 0 0;font-size:11.5px">${icon('info', 11)} Not receiving: ${d.excluded.map((u) => esc(u.name)).join(', ')}</p>` : ''}
   </section>`
 }
@@ -141,15 +136,10 @@ function openAddSheet(view) {
   if (currentTab === 'employees') openEmployeeSheet(view, null)
   else if (currentTab === 'sources') openSourceSheet(view, null)
   else if (currentTab === 'projects') openProjectSheet(view, null)
-  else if (currentTab === 'pipelines') openPipelineEditSheet(view, null)
 }
 
 function openEmployeeSheet(view, emp) {
   const isEdit = !!emp
-  const pipelines = (state.meta && state.meta.pipelines) || []
-  const pipelineOpts = pipelines
-    .map((p) => `<option value="${p.id}" ${emp && emp.pipeline_id === p.id ? 'selected' : ''}>${esc(p.name)} (#${esc(p.code)})</option>`)
-    .join('')
 
   openSheet({
     title: isEdit ? 'Edit employee' : 'Add employee',
@@ -163,7 +153,6 @@ function openEmployeeSheet(view, emp) {
       </div>
       <div class="field"><label for="emp-email">Email (optional)</label><input class="input" id="emp-email" name="email" type="email" placeholder="name@malharrealty.com" value="${esc(emp && emp.email ? emp.email : '')}" /></div>
       <div class="field"><label for="emp-phone">Phone (optional)</label><input class="input" id="emp-phone" name="phone" type="tel" inputmode="numeric" placeholder="10-digit mobile" value="${esc(emp && emp.phone ? emp.phone : '')}" /></div>
-      <div class="field"><label for="emp-pipeline">Pipeline</label><select class="select" id="emp-pipeline" name="pipeline_id">${pipelineOpts}</select></div>
       <div class="field" id="emp-rl-field"><label>Lead distribution</label>
         <label class="switch-row"><span class="switch"><input type="checkbox" id="emp-receives" ${!emp || emp.receives_leads !== false ? 'checked' : ''} /><span class="sw-track"></span></span>Receives auto-distributed leads</label>
         <p class="field-hint">Presales only. Turn off for someone on leave — new leads go to the rest of the team equally.</p>
@@ -204,7 +193,7 @@ function openEmployeeSheet(view, emp) {
         const name = wrap.querySelector('#emp-name').value.trim()
         const role = wrap.querySelector('#emp-role').value
         if (name.length < 2) { errBox.innerHTML = formErrorHtml('Please enter the employee name.'); return }
-        const body = { name, role, email: wrap.querySelector('#emp-email').value.trim(), phone: wrap.querySelector('#emp-phone').value.trim(), pipeline_id: Number(wrap.querySelector('#emp-pipeline').value) || null, receives_leads: wrap.querySelector('#emp-receives').checked }
+        const body = { name, role, email: wrap.querySelector('#emp-email').value.trim(), phone: wrap.querySelector('#emp-phone').value.trim(), receives_leads: wrap.querySelector('#emp-receives').checked }
         const password = wrap.querySelector('#emp-password').value
         const pwBad = (pw) => pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)
         body.username = wrap.querySelector('#emp-username').value.trim()
@@ -451,73 +440,6 @@ function openProjectSheet(view, project) {
           loadTab(view)
         } catch (err) {
           errBox.innerHTML = formErrorHtml(err.message || 'Could not save project')
-          saveBtn.disabled = false
-        }
-      })
-    }
-  })
-}
-
-// ---------------------------------------------------------------------------
-// Pipelines
-// ---------------------------------------------------------------------------
-async function loadPipelines(view, body) {
-  const data = await api('/admin/pipelines')
-  const list = data.pipelines || []
-  body.innerHTML = `<div class="list-gap">${list
-    .map(
-      (p) => `<button type="button" class="row-card" data-edit-pipeline="${p.id}">
-        <span class="rc-icon" style="background:${esc(p.color || '#157a6b')}1f;color:${esc(p.color || '#157a6b')}">${icon('layers', 18)}</span>
-        <span class="rc-main">
-          <span class="rc-title">${esc(p.name)} <span style="font-weight:600;color:#7e86a3;font-size:11px">#${esc(p.code)}</span></span>
-          <span class="rc-sub">${p.lead_count} leads · ${p.active ? 'Active' : 'Inactive'}</span>
-        </span>
-        <span class="rc-right">${icon('chevronRight', 16)}</span>
-      </button>`
-    )
-    .join('')}</div>`
-  const map = new Map(list.map((p) => [p.id, p]))
-  body.querySelectorAll('[data-edit-pipeline]').forEach((el) =>
-    el.addEventListener('click', () => openPipelineEditSheet(view, map.get(Number(el.dataset.editPipeline))))
-  )
-}
-
-function openPipelineEditSheet(view, p) {
-  const isEdit = !!p
-  openSheet({
-    title: isEdit ? 'Edit pipeline' : 'Add pipeline',
-    bodyHtml: `<div id="pipe-err"></div>
-      <div class="field"><label for="pipe-name">Pipeline name</label><input class="input" id="pipe-name" type="text" placeholder="e.g. Presales Pipeline" value="${esc(p ? p.name : '')}" /></div>
-      <div class="field-row">
-        <div class="field"><label for="pipe-code">Identifier</label><input class="input" id="pipe-code" type="text" placeholder="e.g. 55" value="${esc(p ? p.code : '')}" /></div>
-        <div class="field"><label for="pipe-color">Colour</label><input class="input" id="pipe-color" type="color" value="${esc(p ? p.color || '#157a6b' : '#157a6b')}" style="padding:4px;height:44px" /></div>
-      </div>
-      ${isEdit ? `<div class="field"><label>Status</label>
-        <label style="display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;color:#2b3152;text-transform:none;letter-spacing:0">
-          <span class="switch"><input type="checkbox" id="pipe-active" ${p.active ? 'checked' : ''} /><span class="sw-track"></span></span>Active
-        </label>` : ''}`,
-    footerHtml: `<button type="button" class="btn btn-ghost" data-close>Cancel</button>
-      <button type="button" class="btn btn-primary" id="pipe-save">${icon('check', 16)} ${isEdit ? 'Save' : 'Create'}</button>`,
-    onMount(wrap) {
-      const errBox = wrap.querySelector('#pipe-err')
-      const saveBtn = wrap.querySelector('#pipe-save')
-      saveBtn.addEventListener('click', async () => {
-        errBox.innerHTML = ''
-        const name = wrap.querySelector('#pipe-name').value.trim()
-        const code = wrap.querySelector('#pipe-code').value.trim().replace(/^#/, '')
-        if (name.length < 2) { errBox.innerHTML = formErrorHtml('Please enter the pipeline name.'); return }
-        if (!code) { errBox.innerHTML = formErrorHtml('Please enter the pipeline identifier.'); return }
-        saveBtn.disabled = true
-        try {
-          const body = { name, code, color: wrap.querySelector('#pipe-color').value }
-          if (isEdit) { body.active = wrap.querySelector('#pipe-active').checked; await api('/admin/pipelines/' + p.id, { method: 'PATCH', body }) }
-          else await api('/admin/pipelines', { method: 'POST', body })
-          closeSheet()
-          toast(isEdit ? 'Pipeline updated' : 'Pipeline created', 'ok')
-          await loadMeta(true)
-          loadTab(view)
-        } catch (err) {
-          errBox.innerHTML = formErrorHtml(err.message || 'Could not save pipeline')
           saveBtn.disabled = false
         }
       })

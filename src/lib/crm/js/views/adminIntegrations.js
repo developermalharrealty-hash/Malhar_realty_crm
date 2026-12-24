@@ -57,7 +57,6 @@ function copyBtn(value, label) {
 }
 
 function draw(view, body) {
-  const pipelines = (state.meta && state.meta.pipelines) || []
   const projects = ((state.meta && state.meta.projects) || []).filter((p) => p.active !== 0)
   const st = S.status || {}
   const events = S.events || []
@@ -119,13 +118,7 @@ function draw(view, body) {
         <input class="input" id="meta-page" type="text" inputmode="numeric" placeholder="e.g. 104523678912345" value="${esc(S.page_id || '')}" />
         <p class="field-hint">Optional for Page tokens — detected automatically.</p>
       </div>
-      <div class="field-row">
-        <div class="field"><label for="meta-pipeline">Put new leads in</label>
-          <select class="select" id="meta-pipeline">
-            <option value="">First active pipeline</option>
-            ${pipelines.map((p) => `<option value="${p.id}" ${S.default_pipeline_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
-          </select>
-        </div>
+      <div>
         <div class="field"><label for="meta-project">Default project</label>
           <select class="select" id="meta-project">
             <option value="">None</option>
@@ -258,7 +251,6 @@ function bind(view, body) {
       return
     }
     const payload = {
-      default_pipeline_id: Number(body.querySelector('#meta-pipeline').value) || null,
       default_project_id: Number(body.querySelector('#meta-project').value) || null,
       auto_assign: body.querySelector('#meta-auto').checked
     }

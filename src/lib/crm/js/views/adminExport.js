@@ -1,7 +1,7 @@
 // ===========================================================================
 // MALHAR REALTY CRM — Admin › Export data (calendar-based, one click)
 // ===========================================================================
-import { state, api, downloadFile } from '../api.js'
+import { api, downloadFile } from '../api.js'
 import { icon, esc, toast, debounce } from '../ui.js'
 
 const IST = 330 * 60 * 1000
@@ -42,8 +42,7 @@ const S = {
   from: null,
   to: null,
   datasets: new Set(['leads', 'followups', 'activities', 'sales']),
-  format: 'xlsx',
-  pipeline: ''
+  format: 'xlsx'
 }
 
 function initDefaults() {
@@ -75,7 +74,6 @@ function query(extra = {}) {
     p.set('from', r.from)
     p.set('to', r.to)
   }
-  if (S.pipeline) p.set('pipeline_id', S.pipeline)
   for (const [k, v] of Object.entries(extra)) p.set(k, v)
   return p.toString()
 }
@@ -85,7 +83,6 @@ export function loadExport(view, body) {
   const n = istNow()
   const years = []
   for (let y = n.y; y >= n.y - 6; y--) years.push(y)
-  const pipelines = (state.meta && state.meta.pipelines) || []
 
   body.innerHTML = `
     <section class="panel">
@@ -119,13 +116,7 @@ export function loadExport(view, body) {
             <span class="ex-count" data-count="${d.key}">—</span>
           </label>`).join('')}
       </div>
-      <div class="field-row" style="margin-top:12px">
-        <div class="field"><label for="ex-pipeline">Pipeline</label>
-          <select class="select" id="ex-pipeline">
-            <option value="">All pipelines</option>
-            ${pipelines.map((p) => `<option value="${p.id}" ${String(S.pipeline) === String(p.id) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
-          </select>
-        </div>
+      <div style="margin-top:12px">
         <div class="field"><label>Format</label>
           <div class="segmented" id="ex-format">
             <button type="button" data-format="xlsx" class="${S.format === 'xlsx' ? 'active' : ''}">Excel</button>
@@ -179,10 +170,6 @@ export function loadExport(view, body) {
       else S.datasets.delete(cb.dataset.ds)
     })
   )
-  body.querySelector('#ex-pipeline').addEventListener('change', (e) => {
-    S.pipeline = e.target.value
-    refreshCounts()
-  })
   body.querySelector('#ex-format').addEventListener('click', (e) => {
     const b = e.target.closest('[data-format]')
     if (!b) return

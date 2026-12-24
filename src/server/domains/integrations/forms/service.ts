@@ -19,7 +19,6 @@ export interface FormConfig {
   enabled: boolean
   key: string
   project_id: number | null
-  pipeline_id: number | null
   title: string
   last_at?: string | null
 }
@@ -41,7 +40,7 @@ export async function getFormsSettings(): Promise<Record<FormChannel, FormConfig
   const set: Record<string, unknown> = {}
   for (const ch of FORM_CHANNELS) {
     if (!doc[ch]?.key) {
-      const cfg: FormConfig = { enabled: false, key: randomToken(12), project_id: null, pipeline_id: null, title: DEFAULT_TITLES[ch], last_at: null }
+      const cfg: FormConfig = { enabled: false, key: randomToken(12), project_id: null, title: DEFAULT_TITLES[ch], last_at: null }
       set[ch] = cfg
       doc[ch] = cfg
     }
@@ -56,12 +55,10 @@ export async function updateFormChannel(channel: FormChannel, patch: Record<stri
   const next: FormConfig = { ...cur }
   if (patch.enabled !== undefined) next.enabled = !!patch.enabled
   if (patch.project_id !== undefined) next.project_id = intId(patch.project_id)
-  if (patch.pipeline_id !== undefined) next.pipeline_id = intId(patch.pipeline_id)
   if (patch.title !== undefined) next.title = str(patch.title, 60) || DEFAULT_TITLES[channel]
   if (patch.regenerate) next.key = randomToken(12)
   const c = await cols()
   if (next.project_id && !(await c.projects.findOne({ id: next.project_id }))) throw badRequest('Project not found')
-  if (next.pipeline_id && !(await c.pipelines.findOne({ id: next.pipeline_id }))) throw badRequest('Pipeline not found')
   await c.settings.updateOne({ _id: 'forms' }, { $set: { [channel]: next } }, { upsert: true })
   return next
 }
@@ -103,7 +100,6 @@ export async function presentForms(req?: Request) {
       enabled: cfg.enabled,
       title: cfg.title,
       project_id: cfg.project_id,
-      pipeline_id: cfg.pipeline_id,
       link,
       endpoint,
       embed: `<iframe src="${link}?embed=1" style="width:100%;max-width:480px;height:640px;border:0;border-radius:16px" title="Enquiry form"></iframe>`,
@@ -169,7 +165,6 @@ export async function submitForm(key: string, body: Record<string, any>, ip: str
       status: 'New',
       source_id: source?.id,
       project_id: projectId,
-      pipeline_id: found.cfg.pipeline_id,
       requirements: [config, message].filter(Boolean).join(' · '),
       remarks: message,
     },

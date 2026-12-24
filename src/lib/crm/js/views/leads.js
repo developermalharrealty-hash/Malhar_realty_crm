@@ -47,7 +47,6 @@ function currentQuery() {
     lead_code: f.lead_code,
     date_from: f.date_from,
     date_to: f.date_to,
-    pipeline_id: ctx.pipelineParam(),
     page: 1,
     limit: PAGE_SIZE
   }
@@ -542,7 +541,7 @@ function openSourceSheet(view) {
   const sources = S.sources.length ? S.sources : ((state.meta && state.meta.sources) || []).map((s) => ({ ...s, count: null }))
   const rows = sources
     .map(
-      (s) => `<button type="button" class="pipeline-opt ${S.filters.source_id === s.id ? 'selected' : ''}" data-src="${s.id}">
+      (s) => `<button type="button" class="opt-row ${S.filters.source_id === s.id ? 'selected' : ''}" data-src="${s.id}">
         ${sourceLogo(s.icon || 'other', 24)}${esc(s.name)}
         <span class="po-meta">${s.count !== null && s.count !== undefined ? s.count + ' leads' : ''}</span>
       </button>`
@@ -551,8 +550,8 @@ function openSourceSheet(view) {
   openSheet({
     title: 'Filter by source',
     bodyHtml: `<p style="margin:0 2px 12px;font-size:12.5px;color:#7e86a3">Choose a source to narrow down the lead list.</p>
-      <div class="pipeline-list">
-        <button type="button" class="pipeline-opt ${!S.filters.source_id ? 'selected' : ''}" data-src=""><span class="po-dot" style="background:#5b6488"></span>All sources</button>
+      <div class="opt-list">
+        <button type="button" class="opt-row ${!S.filters.source_id ? 'selected' : ''}" data-src=""><span class="po-dot" style="background:#5b6488"></span>All sources</button>
         ${rows}
       </div>`,
     onMount(wrap, close) {

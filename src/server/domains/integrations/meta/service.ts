@@ -55,7 +55,6 @@ export interface MetaSettings {
   page_id: string | null
   page_name: string | null
   verify_token: string
-  default_pipeline_id: number | null
   default_project_id: number | null
   auto_assign: boolean
   enabled: boolean
@@ -79,7 +78,6 @@ export async function getMetaSettings(): Promise<MetaSettings> {
       page_id: null,
       page_name: null,
       verify_token: randomToken(16),
-      default_pipeline_id: null,
       default_project_id: null,
       auto_assign: true,
       enabled: false,
@@ -139,7 +137,6 @@ export async function presentMetaSettings() {
     page_name: s.page_name,
     verify_token: s.verify_token,
     webhook_url: webhookUrl(),
-    default_pipeline_id: s.default_pipeline_id,
     default_project_id: s.default_project_id,
     auto_assign: s.auto_assign,
     form_projects: s.form_projects || {},
@@ -261,7 +258,6 @@ export async function connectMeta(input: {
   page_id?: string | null
   app_id?: string | null
   app_secret?: string | null
-  default_pipeline_id?: number | null
   default_project_id?: number | null
   auto_assign?: boolean
 }) {
@@ -282,7 +278,6 @@ export async function connectMeta(input: {
     set.page_id = resolved.pageId
     set.page_name = resolved.pageName
   }
-  if (input.default_pipeline_id !== undefined) set.default_pipeline_id = input.default_pipeline_id
   if (input.default_project_id !== undefined) set.default_project_id = input.default_project_id
   if (input.auto_assign !== undefined) set.auto_assign = input.auto_assign
   set.enabled = true
@@ -527,7 +522,6 @@ export async function ingestLeadgen(leadgenId: string, kind: 'webhook' | 'sync',
         status: 'New',
         source_id: metaSource?.id,
         project_id: projectId,
-        pipeline_id: s.default_pipeline_id,
         requirements: extra,
         remarks: [formName && `Form: ${formName}`, gl.campaign_name && `Campaign: ${gl.campaign_name}`].filter(Boolean).join(' · '),
       },
@@ -536,7 +530,7 @@ export async function ingestLeadgen(leadgenId: string, kind: 'webhook' | 'sync',
     )
 
     if (!result.created) {
-      // Same person enquired again (same mobile in this pipeline). Claiming the Meta id
+      // Same person enquired again (same mobile). Claiming the Meta id
       // first means webhook retries and later syncs never repeat the alert.
       const claim = result.lead.meta?.leadgen_id === leadgenId
         ? null

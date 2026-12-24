@@ -51,7 +51,7 @@ async function fetchSales(view, showSkeleton = false) {
   if (slot && showSkeleton) slot.innerHTML = `<div class="list-gap">${skeletonCards(3)}</div>`
 
   try {
-    const q = buildQuery({ period: S.period, pipeline_id: ctx.pipelineParam() })
+    const q = buildQuery({ period: S.period })
     const [summary, sales] = await Promise.all([api('/reports/summary' + q), api('/reports/sales' + q)])
     if (reqId !== S.requestId) return
     S.summary = summary
@@ -156,7 +156,7 @@ function renderBody(view) {
       ${statCard('Won', sc.Win || 0, 'Converted', 'win', 'checkCircle')}
       ${statCard('Lost', sc.Lost || 0, 'Dropped', 'lost', 'xCircle')}
       ${statCard('New', sc.New || 0, 'Fresh', 'new', 'star')}
-      ${statCard('Pipeline value', '₹' + Number(s.pipeline_value || 0).toLocaleString('en-IN'), 'Won deals', 'win', 'wallet')}
+      ${statCard('Booked value', '₹' + Number(s.booked_value || 0).toLocaleString('en-IN'), 'Won deals', 'win', 'wallet')}
       ${statCard('Conversion', conv + '%', 'Won ÷ total', '', 'chart')}
     </div>
 

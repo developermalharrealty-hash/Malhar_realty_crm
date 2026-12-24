@@ -53,7 +53,6 @@ export interface UserDoc {
   phone: string
   role: Role
   active: boolean
-  pipeline_id: number
   /** Included in automatic lead distribution (default true for presales). */
   receives_leads?: boolean
   password_hash: string
@@ -63,15 +62,6 @@ export interface UserDoc {
   created_at: string
   updated_at: string
   created_by: number | null
-}
-
-export interface PipelineDoc {
-  id: number
-  name: string
-  code: string
-  color: string
-  active: boolean
-  created_at: string
 }
 
 export interface SourceDoc {
@@ -137,7 +127,6 @@ export interface LeadDoc {
   configuration?: string
   property_interest: string
   remarks: string
-  pipeline_id: number
   channel: LeadChannel
   meta?: LeadMetaInfo | null
   /** Extra details captured by website / bio forms. */

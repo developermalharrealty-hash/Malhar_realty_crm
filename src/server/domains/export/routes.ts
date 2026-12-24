@@ -5,7 +5,7 @@
 import 'server-only'
 import ExcelJS from 'exceljs'
 import { audit, authenticate, requireRole } from '../../core/auth'
-import { Router, badRequest, intId, json } from '../../core/http'
+import { Router, badRequest, json } from '../../core/http'
 import { IST_OFFSET_MS, isIsoDate, istRangeToUtc, parseSql } from '../../core/time'
 import { cols } from '../../db/mongo'
 import { CHANNEL_LABELS, ROLE_LABELS } from '../../db/types'
@@ -37,17 +37,13 @@ function parseParams(q: URLSearchParams) {
   if (!datasets.length) throw badRequest('Choose at least one dataset.')
   const format = q.get('format') === 'csv' ? 'csv' : 'xlsx'
   if (format === 'csv' && datasets.length > 1) throw badRequest('CSV export supports one dataset at a time. Choose Excel for several.')
-  return { from: all ? null : from!, to: all ? null : to!, range, datasets, format, pipelineId: intId(q.get('pipeline_id')) }
+  return { from: all ? null : from!, to: all ? null : to!, range, datasets, format }
 }
 
 async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> {
   const c = await cols()
   const lk = await loadLookups()
   const inRange = (field: string) => (p.range ? { [field]: { $gte: p.range.start, $lt: p.range.end } } : {})
-  const pipeFilter = p.pipelineId ? { pipeline_id: p.pipelineId } : {}
-  let pipelineLeadIds: number[] | null = null
-  if (p.pipelineId) pipelineLeadIds = await c.leads.find(pipeFilter, { projection: { id: 1 } }).map((l) => l.id).toArray()
-  const leadIdFilter = pipelineLeadIds ? { lead_id: { $in: pipelineLeadIds } } : {}
   const sheets: Sheet[] = []
 
   // lead name lookup for child datasets
@@ -61,13 +57,13 @@ async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> 
 
   for (const ds of p.datasets) {
     if (ds === 'leads') {
-      const docs = await c.leads.find({ ...inRange('created_at'), ...pipeFilter }).sort({ created_at: 1 }).toArray()
+      const docs = await c.leads.find({ ...inRange('created_at') }).sort({ created_at: 1 }).toArray()
       sheets.push({
         name: 'Leads',
         columns: [
           { header: 'Lead ID', key: 'code', width: 10 }, { header: 'Name', key: 'name', width: 24 },
           { header: 'Mobile', key: 'mobile', width: 15 }, { header: 'Email', key: 'email', width: 26 },
-          { header: 'Status', key: 'status', width: 9 }, { header: 'Pipeline', key: 'pipeline', width: 18 },
+          { header: 'Status', key: 'status', width: 9 },
           { header: 'Source', key: 'source', width: 15 }, { header: 'Site visits', key: 'visits', width: 10 },
           { header: 'Project', key: 'project', width: 18 }, { header: 'Presales owner', key: 'pre', width: 18 },
           { header: 'Sales owner', key: 'sales', width: 18 }, { header: 'Budget', key: 'budget', width: 14 },
@@ -80,7 +76,6 @@ async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> 
         ],
         rows: docs.map((l) => ({
           code: l.lead_code, name: l.name, mobile: l.mobile, email: l.email, status: l.status,
-          pipeline: lk.pipelines.get(l.pipeline_id)?.name || '',
           source: l.source_id ? lk.sources.get(l.source_id)?.name || '' : '',
           visits: l.visit_count || 0,
           project: l.project_id ? lk.projects.get(l.project_id)?.name || '' : '',
@@ -92,7 +87,7 @@ async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> 
         })),
       })
     } else if (ds === 'calls') {
-      const docs = await c.calls.find({ ...inRange('created_at'), ...leadIdFilter }).sort({ created_at: 1 }).toArray()
+      const docs = await c.calls.find({ ...inRange('created_at') }).sort({ created_at: 1 }).toArray()
       await ensureLeadNames(docs.map((d) => d.lead_id))
       sheets.push({
         name: 'Calls',
@@ -107,7 +102,7 @@ async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> 
         })),
       })
     } else if (ds === 'visits') {
-      const docs = await c.visits.find({ ...inRange('visited_at'), ...leadIdFilter }).sort({ visited_at: 1 }).toArray()
+      const docs = await c.visits.find({ ...inRange('visited_at') }).sort({ visited_at: 1 }).toArray()
       await ensureLeadNames(docs.map((d) => d.lead_id))
       sheets.push({
         name: 'Site visits',
@@ -125,7 +120,7 @@ async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> 
       })
     } else if (ds === 'bookings') {
       const df = p.from && p.to ? { invoice_date: { $gte: p.from, $lte: p.to } } : {}
-      const docs = await c.bookings.find({ ...df, ...(pipelineLeadIds ? { lead_id: { $in: pipelineLeadIds } } : {}) }).sort({ invoice_date: 1 }).toArray()
+      const docs = await c.bookings.find(df).sort({ invoice_date: 1 }).toArray()
       sheets.push({
         name: 'Bookings',
         columns: [
@@ -146,7 +141,7 @@ async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> 
         })),
       })
     } else if (ds === 'followups') {
-      const docs = await c.followups.find({ ...inRange('due_at'), ...leadIdFilter }).sort({ due_at: 1 }).toArray()
+      const docs = await c.followups.find({ ...inRange('due_at') }).sort({ due_at: 1 }).toArray()
       await ensureLeadNames(docs.map((d) => d.lead_id))
       sheets.push({
         name: 'Follow-ups',
@@ -164,7 +159,7 @@ async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> 
         })),
       })
     } else if (ds === 'activities') {
-      const docs = await c.activities.find({ ...inRange('created_at'), ...leadIdFilter }).sort({ created_at: 1 }).limit(100000).toArray()
+      const docs = await c.activities.find({ ...inRange('created_at') }).sort({ created_at: 1 }).limit(100000).toArray()
       await ensureLeadNames(docs.map((d) => d.lead_id))
       sheets.push({
         name: 'Activity log',
@@ -180,7 +175,7 @@ async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> 
         })),
       })
     } else if (ds === 'sales') {
-      const docs = await c.sales.find({ ...inRange('recorded_at'), ...leadIdFilter }).sort({ recorded_at: 1 }).toArray()
+      const docs = await c.sales.find({ ...inRange('recorded_at') }).sort({ recorded_at: 1 }).toArray()
       await ensureLeadNames(docs.map((d) => d.lead_id))
       sheets.push({
         name: 'Sales',
@@ -201,13 +196,13 @@ async function buildSheets(p: ReturnType<typeof parseParams>): Promise<Sheet[]> 
         name: 'Employees',
         columns: [
           { header: 'Name', key: 'name', width: 22 }, { header: 'Username', key: 'username', width: 26 },
-          { header: 'Role', key: 'role', width: 18 }, { header: 'Pipeline', key: 'pipeline', width: 18 },
+          { header: 'Role', key: 'role', width: 18 },
           { header: 'Email', key: 'email', width: 26 }, { header: 'Phone', key: 'phone', width: 14 },
           { header: 'Active', key: 'active', width: 8 }, { header: 'Last login (IST)', key: 'login', width: 17 },
           { header: 'Created (IST)', key: 'created', width: 17 },
         ],
         rows: docs.map((u) => ({
-          name: u.name, username: u.username, role: ROLE_LABELS[u.role], pipeline: lk.pipelines.get(u.pipeline_id)?.name || '',
+          name: u.name, username: u.username, role: ROLE_LABELS[u.role],
           email: u.email, phone: u.phone, active: u.active ? 'Yes' : 'No', login: ist(u.last_login_at), created: ist(u.created_at),
         })),
       })
@@ -233,16 +228,13 @@ export function registerExportRoutes(r: Router) {
     const p = parseParams(q)
     const c = await cols()
     const inRange = (field: string) => (p.range ? { [field]: { $gte: p.range.start, $lt: p.range.end } } : {})
-    const pipeFilter = p.pipelineId ? { pipeline_id: p.pipelineId } : {}
-    const ids = p.pipelineId ? await c.leads.find(pipeFilter, { projection: { id: 1 } }).map((l) => l.id).toArray() : null
-    const lf = ids ? { lead_id: { $in: ids } } : {}
     const [leads, calls, visits, followups, activities, sales, bookings, employees] = await Promise.all([
-      c.leads.countDocuments({ ...inRange('created_at'), ...pipeFilter }),
-      c.calls.countDocuments({ ...inRange('created_at'), ...lf }),
-      c.visits.countDocuments({ ...inRange('visited_at'), ...lf }),
-      c.followups.countDocuments({ ...inRange('due_at'), ...lf }),
-      c.activities.countDocuments({ ...inRange('created_at'), ...lf }),
-      c.sales.countDocuments({ ...inRange('recorded_at'), ...lf }),
+      c.leads.countDocuments(inRange('created_at')),
+      c.calls.countDocuments(inRange('created_at')),
+      c.visits.countDocuments(inRange('visited_at')),
+      c.followups.countDocuments(inRange('due_at')),
+      c.activities.countDocuments(inRange('created_at')),
+      c.sales.countDocuments(inRange('recorded_at')),
       c.bookings.countDocuments(p.from && p.to ? { invoice_date: { $gte: p.from, $lte: p.to } } : {}),
       c.users.countDocuments({}),
     ])

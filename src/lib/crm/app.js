@@ -54,17 +54,15 @@ function shellHtml() {
 // ---------------------------------------------------------------------------
 function mainHeaderHtml() {
   const u = state.user
-  const pipe = ctx.activePipeline()
   return `<header class="app-header" id="app-header">
     <div class="header-inner">
       <button class="hdr-btn hdr-menu" type="button" data-action="open-drawer" aria-label="Open menu">${icon('menu', 20)}</button>
       <div class="hdr-logo"><img src="/static/brand/logo-mark.png" alt="Malhar Realty" /></div>
       <div class="hdr-title">
         <div class="hdr-name">${esc(u.name)}</div>
-        <div class="hdr-sub"><span class="hdr-pipe-dot"></span>${esc(pipe.name)} &bull; #${esc(pipe.code)}</div>
+        <div class="hdr-sub"><span class="hdr-dot"></span>${esc(roleLabel(u.role))}</div>
       </div>
       <button class="hdr-btn hdr-bell" type="button" data-action="open-notifications" aria-label="Notifications">${icon('bell', 19)}${ctx.unread ? `<span class="hdr-badge" id="hdr-badge">${ctx.unread > 99 ? '99+' : ctx.unread}</span>` : '<span class="hdr-badge" id="hdr-badge" hidden></span>'}</button>
-      <button class="hdr-btn" type="button" data-action="open-pipeline" aria-label="Pipeline settings">${icon('settings', 19)}</button>
       <button class="hdr-btn" type="button" data-action="logout" aria-label="Logout">${icon('logout', 19)}</button>
     </div>
   </header>`
@@ -149,7 +147,6 @@ function openDrawer() {
       <a class="drawer-item" href="#/bookings" data-drawer-link><span class="di-ico">${icon('receipt', 17)}</span>Bookings &amp; brokerage<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
       <a class="drawer-item" href="#/admin/employees" data-drawer-link><span class="di-ico">${icon('user', 17)}</span>Employees &amp; distribution<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
       <a class="drawer-item" href="#/admin/sources" data-drawer-link><span class="di-ico">${icon('layers', 17)}</span>Lead sources<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
-      <a class="drawer-item" href="#/admin/pipelines" data-drawer-link><span class="di-ico">${icon('settings', 17)}</span>Pipelines<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
       <a class="drawer-item" href="#/admin/integrations" data-drawer-link><span class="di-ico">${icon('swap', 17)}</span>Integrations<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
       <a class="drawer-item" href="#/admin/privacy" data-drawer-link><span class="di-ico">${icon('shield', 17)}</span>Privacy Shield<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
       <a class="drawer-item" href="#/admin/export" data-drawer-link><span class="di-ico">${icon('download', 17)}</span>Export data<span class="di-arrow">${icon('chevronRight', 15)}</span></a>
@@ -158,7 +155,6 @@ function openDrawer() {
     }
     <div class="drawer-section">
       <div class="ds-title">Account</div>
-      <button class="drawer-item" type="button" data-action="open-pipeline"><span class="di-ico">${icon('swap', 17)}</span>Pipeline: ${esc(ctx.activePipeline().name)}</button>
       <button class="drawer-item" type="button" data-action="logout"><span class="di-ico">${icon('logout', 17)}</span>Logout</button>
     </div>
     <div class="drawer-foot" style="font-size:10.5px;color:#9aa1ba">MALHAR REALTY CRM · Let Us Guide You Home</div>
@@ -181,62 +177,6 @@ function roleLabel(role) {
   return role === 'admin' ? 'Administrator' : role === 'presales' ? 'Presales Employee' : 'Sales Employee'
 }
 
-function openPipelineSheet() {
-  const u = state.user
-  const pipelines = (state.meta && state.meta.pipelines) || []
-  const admin = isAdmin()
-  if (!admin) {
-    openSheet({
-      title: 'Pipeline',
-      bodyHtml: `<div class="row-card" style="box-shadow:none">
-          <div class="rc-icon">${icon('layers', 19)}</div>
-          <div class="rc-main">
-            <div class="rc-title">${esc(u.pipeline_name || 'Presales Pipeline')} &bull; #${esc(u.pipeline_code || '—')}</div>
-            <div class="rc-sub">Your assigned pipeline — contact an administrator to change it.</div>
-          </div>
-        </div>`
-    })
-    return
-  }
-  const current = state.pipelineFilter === 'all' ? 'all' : state.pipelineFilter || u.pipeline_id
-  const rows = [
-    `<button class="pipeline-opt ${current === u.pipeline_id ? 'selected' : ''}" data-pipe="${u.pipeline_id}">
-      <span class="po-dot" style="background:${esc(u.pipeline_color || '#157a6b')}"></span>${esc(u.pipeline_name || 'My Pipeline')} <span class="po-meta">#${esc(u.pipeline_code || '')}</span>
-    </button>`,
-    ...pipelines
-      .filter((p) => p.id !== u.pipeline_id)
-      .map(
-        (p) => `<button class="pipeline-opt ${current === p.id ? 'selected' : ''}" data-pipe="${p.id}">
-          <span class="po-dot" style="background:${esc(p.color || '#157a6b')}"></span>${esc(p.name)} <span class="po-meta">#${esc(p.code)}</span>
-        </button>`
-      ),
-    `<button class="pipeline-opt ${current === 'all' ? 'selected' : ''}" data-pipe="all">
-      <span class="po-dot" style="background:#5b6488"></span>All Pipelines <span class="po-meta">Admin view</span>
-    </button>`
-  ].join('')
-
-  const wrap = openSheet({
-    title: 'Switch Pipeline',
-    bodyHtml: `<p style="margin:0 2px 12px;font-size:12.5px;color:#7e86a3">Choose which pipeline to work on. This changes the leads, follow-ups, sales and reports you see.</p>
-      <div class="pipeline-list">${rows}</div>`,
-    onMount(el, close) {
-      el.querySelectorAll('[data-pipe]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const v = btn.dataset.pipe
-          state.pipelineFilter = v === 'all' ? 'all' : Number(v)
-          // "own pipeline" is equivalent to default → keep explicit value for clarity
-          close()
-          toast('Pipeline switched', 'ok')
-          if (ctx.appMarkLeadsDirty) ctx.appMarkLeadsDirty()
-          if (ctx.refreshFollowupsBadge) ctx.refreshFollowupsBadge()
-          ctx.rerender()
-        })
-      })
-    }
-  })
-  return wrap
-}
-
 async function doLogout() {
   try {
     await disablePush()
@@ -251,7 +191,6 @@ async function doLogout() {
   ctx.leaveGuard = null
   stopPrivacyShield()
   clearSession()
-  state.pipelineFilter = null
   state.meta = null
   location.hash = '#/login'
 }
@@ -259,7 +198,6 @@ async function doLogout() {
 function handleAction(action) {
   if (action === 'open-drawer') openDrawer()
   else if (action === 'open-notifications') ctx.navigate('/notifications')
-  else if (action === 'open-pipeline') openPipelineSheet()
   else if (action === 'logout') {
     confirmSheet({
       title: 'Logout',
@@ -402,7 +340,7 @@ function renderRoute() {
   }
 }
 
-// Header delegation (open drawer / pipeline / logout / back)
+// Header delegation (open drawer / logout / back)
 document.addEventListener('click', (e) => {
   const btn = e.target.closest('#header-slot [data-action]')
   if (!btn) return
@@ -413,7 +351,7 @@ document.addEventListener('click', (e) => {
 async function refreshFollowupsBadge() {
   if (!state.token) return
   try {
-    const q = buildQuery({ bucket: 'today', pipeline_id: ctx.pipelineParam() })
+    const q = buildQuery({ bucket: 'today' })
     const data = await api('/followups' + q)
     // counts are scoped (not affected by bucket); fall back to list length when missing
     ctx.fuCounts = data.counts || { today: 0, upcoming: 0, overdue: 0 }

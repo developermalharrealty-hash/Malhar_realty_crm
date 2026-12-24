@@ -83,8 +83,6 @@ export function registerIntegrationRoutes(r: Router) {
     const pageId = b.page_id === undefined ? undefined : str(b.page_id, 40) || null
     if (pageId && !/^\d{5,25}$/.test(pageId)) throw badRequest('Page ID must be numeric.')
     const c = await cols()
-    const pipelineId = b.default_pipeline_id === undefined ? undefined : intId(b.default_pipeline_id)
-    if (pipelineId && !(await c.pipelines.findOne({ id: pipelineId }))) throw badRequest('Pipeline not found')
     const projectId = b.default_project_id === undefined ? undefined : intId(b.default_project_id)
     if (projectId && !(await c.projects.findOne({ id: projectId }))) throw badRequest('Project not found')
     try {
@@ -93,7 +91,6 @@ export function registerIntegrationRoutes(r: Router) {
         page_id: pageId,
         app_id: readAppId(b.app_id),
         app_secret: b.app_secret === undefined ? undefined : str(b.app_secret, 200),
-        default_pipeline_id: pipelineId,
         default_project_id: projectId,
         auto_assign: b.auto_assign === undefined ? undefined : !!b.auto_assign,
       })

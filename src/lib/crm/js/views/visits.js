@@ -27,7 +27,7 @@ async function load(view) {
   const id = ++S.req
   const slot = view.querySelector('#visit-slot')
   try {
-    const data = await api('/visits' + buildQuery({ category: S.cat === 'all' ? null : S.cat, pipeline_id: ctx.pipelineParam() }))
+    const data = await api('/visits' + buildQuery({ category: S.cat === 'all' ? null : S.cat }))
     if (id !== S.req || !slot.isConnected) return
     const tabs = view.querySelector('#visit-tabs')
     tabs.innerHTML = tabsHtml(data.counts || {})

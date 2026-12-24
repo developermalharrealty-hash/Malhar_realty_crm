@@ -59,8 +59,6 @@ export function presentLead(l: LeadDoc, lk: Lookups, opts: { withMobile?: boolea
     configuration: l.configuration || '',
     property_interest: l.property_interest || '',
     remarks: l.remarks || '',
-    pipeline_id: l.pipeline_id,
-    pipeline_name: lk.pipelines.get(l.pipeline_id)?.name || null,
     channel: l.channel,
     channel_label: CHANNEL_LABELS[l.channel] || 'Manual entry',
     visit_count: l.visit_count || 0,
@@ -95,28 +93,13 @@ export function presentLead(l: LeadDoc, lk: Lookups, opts: { withMobile?: boolea
 // Access scope
 // ---------------------------------------------------------------------------
 /** Mongo filter for the leads a user may list. */
-export function leadScope(user: UserDoc, pipelineParam: string | null): Record<string, any> {
-  const f: Record<string, any> = {}
-  if (user.role === 'admin') {
-    if (pipelineParam && pipelineParam !== 'all') {
-      const pid = Number(pipelineParam)
-      if (Number.isInteger(pid) && pid > 0) f.pipeline_id = pid
-    }
-    return f
-  }
-  if (user.role === 'presales') {
-    f.presales_owner_id = user.id
-    return f
-  }
-  // sales: their pipeline, plus anything explicitly assigned to them
-  f.$or = [{ pipeline_id: user.pipeline_id }, { sales_owner_id: user.id }]
-  return f
+export function leadScope(user: UserDoc): Record<string, any> {
+  // One shared list: administrators and sales see every lead, presales their own.
+  return user.role === 'presales' ? { presales_owner_id: user.id } : {}
 }
 
 export function canAccessLead(user: UserDoc, lead: LeadDoc): boolean {
-  if (user.role === 'admin') return true
-  if (user.role === 'presales') return lead.presales_owner_id === user.id
-  return lead.pipeline_id === user.pipeline_id || lead.sales_owner_id === user.id
+  return user.role !== 'presales' || lead.presales_owner_id === user.id
 }
 
 /** The person expected to work the lead right now (not admins browsing). */
@@ -215,12 +198,12 @@ export async function assertCanClose(user: UserDoc, lead: LeadDoc) {
 // matter which platform it came from. Ties rotate, so 3 leads across 3 people
 // always end up 1-1-1.
 // ---------------------------------------------------------------------------
-export async function distributionPool(pipelineId: number) {
+export async function distributionPool() {
   const c = await cols()
-  const base = { role: 'presales' as const, active: true, receives_leads: { $ne: false } }
-  let pool = await c.users.find({ ...base, pipeline_id: pipelineId }, { projection: { _id: 0, id: 1, name: 1 } }).sort({ id: 1 }).toArray()
-  if (!pool.length) pool = await c.users.find(base, { projection: { _id: 0, id: 1, name: 1 } }).sort({ id: 1 }).toArray()
-  return pool
+  return c.users
+    .find({ role: 'presales', active: true, receives_leads: { $ne: false } }, { projection: { _id: 0, id: 1, name: 1 } })
+    .sort({ id: 1 })
+    .toArray()
 }
 
 export async function autoAssignedToday(userIds: number[]): Promise<Map<number, number>> {
@@ -236,15 +219,15 @@ export async function autoAssignedToday(userIds: number[]): Promise<Map<number, 
   return new Map(rows.map((r) => [r._id, r.n]))
 }
 
-export async function pickDistributedOwner(pipelineId: number): Promise<number | null> {
+export async function pickDistributedOwner(): Promise<number | null> {
   const c = await cols()
-  const pool = await distributionPool(pipelineId)
+  const pool = await distributionPool()
   if (!pool.length) return null
   const counts = await autoAssignedToday(pool.map((u) => u.id))
   const min = Math.min(...pool.map((u) => counts.get(u.id) || 0))
   const tied = pool.filter((u) => (counts.get(u.id) || 0) === min)
   // A shared rotating counter breaks ties, so simultaneous leads spread out.
-  const res = await c.counters.findOneAndUpdate({ _id: `rr:${pipelineId}` }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' })
+  const res = await c.counters.findOneAndUpdate({ _id: 'rr' }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' })
   return tied[(res!.seq - 1) % tied.length].id
 }
 
@@ -265,7 +248,6 @@ export interface CreateLeadInput {
   configuration?: unknown
   property_interest?: unknown
   remarks?: unknown
-  pipeline_id?: unknown
 }
 
 export interface CreateLeadOptions {
@@ -329,14 +311,8 @@ export async function createLead(input: CreateLeadInput, actor: Actor, opts: Cre
 
   const status = (LEAD_STATUSES.includes(input.status as LeadStatus) ? input.status : 'New') as LeadStatus
 
-  let pipelineId = Number(input.pipeline_id) || 0
-  if (!pipelineId || !(await c.pipelines.findOne({ id: pipelineId }))) {
-    const first = await c.pipelines.findOne({ active: true }, { sort: { id: 1 } })
-    pipelineId = first ? first.id : 1
-  }
-
-  // Duplicate protection: one lead per mobile number per pipeline.
-  const existing = await c.leads.findOne({ mobile_norm: mobileNorm, pipeline_id: pipelineId }, { projection: { _id: 0 } })
+  // Duplicate protection: one lead per mobile number.
+  const existing = await c.leads.findOne({ mobile_norm: mobileNorm }, { projection: { _id: 0 } })
   if (existing) {
     if (opts.returnExistingOnDuplicate) return { lead: existing as LeadDoc, created: false }
     throw conflict(`A lead with this mobile number already exists (#${existing.lead_code} · ${existing.name}).`, {
@@ -348,7 +324,7 @@ export async function createLead(input: CreateLeadInput, actor: Actor, opts: Cre
   let presalesOwner = await resolveUser(input.presales_owner_id)
   let assignedVia: LeadDoc['assigned_via'] = presalesOwner ? (actor && presalesOwner === actor.id ? 'self' : 'manual') : null
   if (!presalesOwner && opts.autoAssign) {
-    presalesOwner = await pickDistributedOwner(pipelineId)
+    presalesOwner = await pickDistributedOwner()
     if (presalesOwner) assignedVia = 'auto'
   }
   const salesOwner = await resolveUser(input.sales_owner_id)
@@ -374,7 +350,6 @@ export async function createLead(input: CreateLeadInput, actor: Actor, opts: Cre
     configuration: pickOption(input.configuration, CONFIGURATIONS, 'configuration'),
     property_interest: str(input.property_interest, 500),
     remarks: str(input.remarks, 2000),
-    pipeline_id: pipelineId,
     channel: opts.channel,
     meta: opts.meta || null,
     form_info: opts.form_info || null,

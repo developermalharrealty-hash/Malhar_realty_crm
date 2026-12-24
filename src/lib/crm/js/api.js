@@ -9,7 +9,6 @@ export const state = {
   user: null,
   permissions: [],
   meta: null,
-  pipelineFilter: null, // admin-only override: null (own pipeline) | 'all' | numeric id
   onUnauthorized: null
 }
 

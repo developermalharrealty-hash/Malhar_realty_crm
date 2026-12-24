@@ -52,7 +52,7 @@ async function fetchReports(view, showSkeleton = false) {
     slot.innerHTML = `<div class="sk-card" style="height:140px"></div><div class="sk-card" style="height:160px;margin-top:10px"></div>`
   }
   try {
-    const data = await api('/reports/summary' + buildQuery({ period: S.period, pipeline_id: ctx.pipelineParam() }))
+    const data = await api('/reports/summary' + buildQuery({ period: S.period }))
     if (reqId !== S.requestId) return
     S.summary = data
     S.loading = false
@@ -229,7 +229,7 @@ function renderBody(view) {
       <div>
         <div class="hs-label">Conversion rate</div>
         <div class="hs-value">${sc.Win || 0} <span style="font-size:14px;font-weight:600;opacity:.8">won</span></div>
-        <div class="hs-sub">${total} leads · ${inr(s.pipeline_value || 0)} booked value</div>
+        <div class="hs-sub">${total} leads · ${inr(s.booked_value || 0)} booked value</div>
       </div>
     </div>` : ''}
 

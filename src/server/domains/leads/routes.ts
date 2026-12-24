@@ -84,7 +84,7 @@ export function registerLeadRoutes(r: Router) {
     const user = await authenticate(ctx.req)
     const q = ctx.query
     const c = await cols()
-    const base = leadScope(user, q.get('pipeline_id'))
+    const base = leadScope(user)
 
     const [statusRows, sourceRows, visitCount, untouchedCount] = await Promise.all([
       c.leads.aggregate<{ _id: string; n: number }>([{ $match: base }, { $group: { _id: '$status', n: { $sum: 1 } } }]).toArray(),
@@ -149,7 +149,6 @@ export function registerLeadRoutes(r: Router) {
       sources: sourceRows
         .map((s) => ({ id: s._id, name: lk.sources.get(s._id)?.name || 'Other', icon: lk.sources.get(s._id)?.icon || 'other', count: s.n }))
         .sort((a, b) => b.count - a.count),
-      pipeline_id: q.get('pipeline_id') === 'all' ? 'all' : Number(q.get('pipeline_id') || user.pipeline_id || 1),
     })
   })
 
@@ -159,8 +158,7 @@ export function registerLeadRoutes(r: Router) {
     const mobileNorm = normaliseMobile(ctx.query.get('mobile'))
     if (mobileNorm.length < 8) return json({ duplicate: null })
     const { leads } = await cols()
-    const pid = intId(ctx.query.get('pipeline_id')) || user.pipeline_id
-    const dup = await leads.findOne({ mobile_norm: mobileNorm, pipeline_id: pid }, { projection: { _id: 0, id: 1, lead_code: 1, name: 1, presales_owner_id: 1 } })
+    const dup = await leads.findOne({ mobile_norm: mobileNorm }, { projection: { _id: 0, id: 1, lead_code: 1, name: 1, presales_owner_id: 1 } })
     if (!dup) return json({ duplicate: null })
     const lk = await loadLookups()
     return json({ duplicate: { id: dup.id, lead_code: dup.lead_code, name: dup.name, owner: userName(lk, dup.presales_owner_id) } })
@@ -171,15 +169,11 @@ export function registerLeadRoutes(r: Router) {
     const user = await authenticate(ctx.req)
     requireRole(user, 'admin')
     const c = await cols()
-    const pipelines = await c.pipelines.find({ active: true }, { projection: { _id: 0 } }).sort({ id: 1 }).toArray()
-    const out = []
-    for (const p of pipelines) {
-      const pool = await distributionPool(p.id)
-      const counts = await autoAssignedToday(pool.map((u) => u.id))
-      out.push({ pipeline_id: p.id, pipeline_name: p.name, members: pool.map((u) => ({ id: u.id, name: u.name, today: counts.get(u.id) || 0 })) })
-    }
+    const pool = await distributionPool()
+    const counts = await autoAssignedToday(pool.map((u) => u.id))
+    const members = pool.map((u) => ({ id: u.id, name: u.name, today: counts.get(u.id) || 0 }))
     const excluded = await c.users.find({ role: 'presales', active: true, receives_leads: false }, { projection: { _id: 0, id: 1, name: 1 } }).toArray()
-    return json({ date: istDate(), pipelines: out, excluded })
+    return json({ date: istDate(), members, excluded })
   })
 
   // ----- Create --------------------------------------------------------------
@@ -190,11 +184,8 @@ export function registerLeadRoutes(r: Router) {
     const input = { ...b }
     if (!intId(input.source_id)) throw badRequest('Please choose where this lead came from.')
     if (user.role === 'presales') {
-      // Presales users always own the leads they create, inside their pipeline.
+      // Presales users always own the leads they create.
       input.presales_owner_id = user.id
-      input.pipeline_id = user.pipeline_id
-    } else if (!input.pipeline_id) {
-      input.pipeline_id = user.pipeline_id
     }
     if (!(user.role === 'admin' && input.status === 'Win')) input.status = LEAD_STATUSES.includes(input.status) && !CLOSED_STATUSES.includes(input.status) ? input.status : 'New'
     const { lead } = await createLead(input, user, { channel: 'manual', autoAssign: !input.presales_owner_id })
@@ -264,7 +255,7 @@ export function registerLeadRoutes(r: Router) {
       const norm = normaliseMobile(mobile)
       if (norm.length < 8 || norm.length > 15) throw badRequest('Please enter a valid mobile number.')
       if (norm !== lead.mobile_norm) {
-        const dup = await c.leads.findOne({ mobile_norm: norm, pipeline_id: lead.pipeline_id, id: { $ne: lead.id } })
+        const dup = await c.leads.findOne({ mobile_norm: norm, id: { $ne: lead.id } })
         if (dup) throw conflict(`Another lead already has this mobile number (#${dup.lead_code} · ${dup.name}).`, { duplicate_lead_id: dup.id })
         set.mobile = mobile
         set.mobile_norm = norm
@@ -449,7 +440,7 @@ export function registerLeadRoutes(r: Router) {
     const user = await authenticate(ctx.req)
     const q = ctx.query
     const c = await cols()
-    const scope = leadScope(user, q.get('pipeline_id'))
+    const scope = leadScope(user)
     const filter: Record<string, any> = {}
     if (Object.keys(scope).length) {
       const ids = await c.leads.find(scope, { projection: { _id: 0, id: 1 } }).map((l) => l.id).toArray()

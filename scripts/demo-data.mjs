@@ -103,7 +103,6 @@ if (!admin) {
   console.error('No admin user found. Start the app once so it creates the administrator.')
   process.exit(1)
 }
-const pipelines = await db.collection('pipelines').find({ active: true }).sort({ id: 1 }).toArray()
 const sources = await db.collection('sources').find({ active: true }).toArray()
 const projects = await db.collection('projects').find({ active: true }).toArray()
 const sysSource = (k) => sources.find((s) => s.system_key === k)
@@ -113,8 +112,6 @@ if (!metaSource || !sysSource('website')) {
   process.exit(1)
 }
 const manualSources = sources.filter((s) => !s.system_key && s.kind !== 'digital')
-const P1 = pipelines[0].id
-const P2 = (pipelines[1] || pipelines[0]).id
 
 // ----- employees -------------------------------------------------------------
 console.log('Creating demo employees…')
@@ -126,13 +123,13 @@ if (!/[A-Za-z]/.test(DEMO_PASSWORD) || !/\d/.test(DEMO_PASSWORD) || DEMO_PASSWOR
 }
 const hash = await bcrypt.hash(DEMO_PASSWORD, 10)
 const staffDefs = [
-  { name: 'Ayush Sharma', username: 'ayush', role: 'presales', pipeline_id: P1, phone: '9822011224' },
-  { name: 'Karan Gujral', username: 'karan', role: 'presales', pipeline_id: P1, phone: '9822011226' },
-  { name: 'Nidhi Naik', username: 'nidhi', role: 'presales', pipeline_id: P1, phone: '9822011227' },
-  { name: 'Sakshi Pawar', username: 'sakshi', role: 'presales', pipeline_id: P2, phone: '9822011228' },
-  { name: 'Rohan Mehta', username: 'rohan', role: 'sales', pipeline_id: P1, phone: '9822011225' },
-  { name: 'Pratik Desai', username: 'pratik', role: 'sales', pipeline_id: P2, phone: '9822011229' },
-  { name: 'Old Employee', username: 'former', role: 'presales', pipeline_id: P1, phone: '9822011230', active: false },
+  { name: 'Ayush Sharma', username: 'ayush', role: 'presales', phone: '9822011224' },
+  { name: 'Karan Gujral', username: 'karan', role: 'presales', phone: '9822011226' },
+  { name: 'Nidhi Naik', username: 'nidhi', role: 'presales', phone: '9822011227' },
+  { name: 'Sakshi Pawar', username: 'sakshi', role: 'presales', phone: '9822011228' },
+  { name: 'Rohan Mehta', username: 'rohan', role: 'sales', phone: '9822011225' },
+  { name: 'Pratik Desai', username: 'pratik', role: 'sales', phone: '9822011229' },
+  { name: 'Old Employee', username: 'former', role: 'presales', phone: '9822011230', active: false },
 ]
 const staff = []
 for (const s of staffDefs) {
@@ -144,7 +141,7 @@ for (const s of staffDefs) {
   const id = await nextId('user')
   const doc = {
     id, name: s.name, username: s.username, username_lc: s.username, email: `${s.username}@malharrealty.com`, phone: s.phone,
-    role: s.role, active: s.active !== false, pipeline_id: s.pipeline_id, password_hash: hash, token_version: 0,
+    role: s.role, active: s.active !== false, password_hash: hash, token_version: 0,
     last_login_at: s.active === false ? istAt(-40, 11) : past(istAt(-int(0, 3), int(9, 18), int(0, 59)), int(20, 300)),
     created_at: istAt(-int(90, 120), 10), updated_at: nowSql, created_by: admin.id, demo: true,
   }
@@ -181,7 +178,7 @@ const VISIT_REMARKS = ['Liked the sample flat, checking loan', 'Wants higher flo
 const FORM_CH = { website: 'website', instagram_bio: 'instagram_bio', facebook_bio: 'facebook_bio' }
 const STATUS_POOL_RECENT = ['New', 'New', 'Ringing', 'Hot', 'Warm', 'Warm', 'Cold', 'Out of Service']
 const STATUS_POOL_OLD = ['Hot', 'Warm', 'Warm', 'Cold', 'Cold', 'Ringing', 'Not Searching', 'Win', 'Win', 'Lost', 'Lost', 'Out of Service']
-const rr = new Map() // equal distribution per pipeline
+let rr = 0 // equal distribution
 
 const N = 150
 for (let i = 0; i < N; i++) {
@@ -189,17 +186,13 @@ for (let i = 0; i < N; i++) {
   const created = past(istAt(-daysAgo, int(9, 20), int(0, 59)), int(15, 900))
   const r = rand()
   const channel = r < 0.32 ? 'meta' : r < 0.42 ? 'website' : r < 0.49 ? 'instagram_bio' : r < 0.54 ? 'facebook_bio' : 'manual'
-  const pipelineId = chance(0.8) ? P1 : P2
-  const poolPre = presales.filter((p) => p.pipeline_id === pipelineId)
-  const pool = poolPre.length ? poolPre : presales
   // integration leads are distributed equally (round robin); manual leads are self-created
   const auto = channel !== 'manual' || chance(0.2)
   let owner
   if (auto) {
-    const k = rr.get(pipelineId) || 0
-    owner = pool[k % pool.length]
-    rr.set(pipelineId, k + 1)
-  } else owner = pick(pool)
+    owner = presales[rr % presales.length]
+    rr++
+  } else owner = pick(presales)
   const src = channel === 'meta' ? metaSource : FORM_CH[channel] ? sysSource(FORM_CH[channel]) : pick(manualSources)
   const project = chance(0.9) ? pick(projects) : null
   const status = daysAgo <= 1 ? pick(STATUS_POOL_RECENT) : daysAgo <= 6 ? pick([...STATUS_POOL_RECENT, 'Hot', 'Warm', 'Cold']) : pick(STATUS_POOL_OLD)
@@ -209,8 +202,7 @@ for (let i = 0; i < N; i++) {
   usedMobiles.add(mobile)
   const name = `${pick(FIRST)} ${pick(LAST)}`
   const id = await nextId('lead')
-  const salesPool = sales.filter((s) => s.pipeline_id === pipelineId).length ? sales.filter((s) => s.pipeline_id === pipelineId) : sales
-  const salesOwner = ['Hot', 'Win', 'Lost'].includes(status) && chance(0.75) ? pick(salesPool) : null
+  const salesOwner = ['Hot', 'Win', 'Lost'].includes(status) && chance(0.75) ? pick(sales) : null
   const lead = {
     id, lead_code: String(id), name,
     email: chance(0.6) ? `${name.split(' ')[0].toLowerCase()}.${name.split(' ')[1].toLowerCase()}${int(1, 99)}@gmail.com` : '',
@@ -218,7 +210,7 @@ for (let i = 0; i < N; i++) {
     source_id: src.id, sub_source_id: null, project_id: project ? project.id : null,
     presales_owner_id: owner.id, sales_owner_id: salesOwner ? salesOwner.id : null,
     requirements: pick(REQS), property_interest: project ? `${project.name}${project.location ? ', ' + project.location : ''}` : '',
-    remarks: '', pipeline_id: pipelineId, channel,
+    remarks: '', channel,
     assigned_via: auto ? 'auto' : 'self', assigned_at: created,
     visit_count: 0, last_visit_at: null, last_visit_category: null, last_call_at: null, last_call_outcome: null, last_action_at: null,
     form_info: FORM_CH[channel]

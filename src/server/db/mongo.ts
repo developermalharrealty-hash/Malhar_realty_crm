@@ -7,10 +7,10 @@ import { MongoClient, type Collection, type Db } from 'mongodb'
 import { env } from '../config/env'
 import { hashPassword } from '../core/password'
 import { nowSql } from '../core/time'
-import { SEED_PIPELINES, SEED_PROJECTS, SEED_SOURCES } from './catalog-seed'
+import { SEED_PROJECTS, SEED_SOURCES } from './catalog-seed'
 import { migrate } from './migrate'
 import type {
-  ActivityDoc, AuditDoc, BookingDoc, CallDoc, FollowupDoc, LeadDoc, MetaEventDoc, NotificationDoc, PipelineDoc,
+  ActivityDoc, AuditDoc, BookingDoc, CallDoc, FollowupDoc, LeadDoc, MetaEventDoc, NotificationDoc,
   ProjectDoc, PushSubscriptionDoc, SaleDoc, SettingDoc, SiteVisitDoc, SourceDoc, SubSourceDoc, UserDoc,
 } from './types'
 
@@ -66,7 +66,6 @@ export async function cols() {
   return {
     db,
     users: db.collection<UserDoc>('users'),
-    pipelines: db.collection<PipelineDoc>('pipelines'),
     sources: db.collection<SourceDoc>('sources'),
     subSources: db.collection<SubSourceDoc>('sub_sources'),
     projects: db.collection<ProjectDoc>('projects'),
@@ -135,17 +134,15 @@ async function ensureIndexes(db: Db) {
       { key: { username_lc: 1 }, unique: true },
       { key: { role: 1, active: 1 } },
     ]),
-    db.collection('pipelines').createIndex({ id: 1 }, { unique: true }),
     db.collection('sources').createIndex({ id: 1 }, { unique: true }),
     db.collection('sub_sources').createIndexes([{ key: { id: 1 }, unique: true }, { key: { source_id: 1 } }]),
     db.collection('projects').createIndex({ id: 1 }, { unique: true }),
     db.collection('leads').createIndexes([
       { key: { id: 1 }, unique: true },
       { key: { lead_code: 1 }, unique: true },
-      { key: { mobile_norm: 1, pipeline_id: 1 } },
+      { key: { mobile_norm: 1 } },
       { key: { 'meta.leadgen_id': 1 }, unique: true, partialFilterExpression: { 'meta.leadgen_id': { $type: 'string' } } },
       { key: { meta_repeat_ids: 1 }, sparse: true },
-      { key: { pipeline_id: 1, created_at: -1 } },
       { key: { presales_owner_id: 1, created_at: -1 } },
       { key: { sales_owner_id: 1, created_at: -1 } },
       { key: { status: 1 } },
@@ -177,9 +174,7 @@ async function ensureIndexes(db: Db) {
 
 async function ensureCatalog(db: Db) {
   const now = nowSql()
-  const pipelines = db.collection<PipelineDoc>('pipelines')
-  if ((await pipelines.estimatedDocumentCount()) === 0) {
-    await pipelines.insertMany(SEED_PIPELINES.map((p) => ({ ...p, active: true, created_at: now }))).catch(() => {})
+  if ((await db.collection('sources').estimatedDocumentCount()) === 0) {
     await db.collection<SourceDoc>('sources').insertMany(
       SEED_SOURCES.map((s) => ({ id: s.id, name: s.name, active: true, system_key: s.system_key || null, kind: s.kind, icon: s.icon, created_at: now }))
     ).catch(() => {})
@@ -187,7 +182,7 @@ async function ensureCatalog(db: Db) {
   }
   // Counter floors keep new ids clear of the seeded ones (idempotent).
   const counters = db.collection<{ _id: string; seq: number }>('counters')
-  const floors: Record<string, number> = { pipeline: 10, source: 20, project: 20, lead: 25000, invoice: 0 }
+  const floors: Record<string, number> = { source: 20, project: 20, lead: 25000, invoice: 0 }
   await Promise.all(
     Object.entries(floors).map(([k, v]) => counters.updateOne({ _id: k }, { $max: { seq: v } }, { upsert: true }))
   )
@@ -215,7 +210,6 @@ async function ensureAdmin(db: Db) {
     phone: '',
     role: 'admin',
     active: true,
-    pipeline_id: 1,
     password_hash: await hashPassword(adminPassword),
     token_version: 0,
     last_login_at: null,

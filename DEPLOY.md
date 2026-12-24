@@ -64,7 +64,7 @@ chmod +x deploy/vps-deploy.sh
 ./deploy/vps-deploy.sh
 ```
 
-On first start MongoDB creates the indexes, starter catalog (pipelines, sources,
+On first start MongoDB creates the indexes, starter catalog (sources,
 projects) and the administrator from `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
 
 > Keep `ENCRYPTION_KEY` safe. It encrypts the Meta token and push keys stored in

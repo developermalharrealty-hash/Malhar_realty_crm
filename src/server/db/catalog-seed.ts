@@ -1,11 +1,6 @@
 // Initial catalog inserted only into an EMPTY database. Everything here can be
 // edited or deactivated from the Admin screens afterwards.
 
-export const SEED_PIPELINES = [
-  { id: 1, name: 'Presales Pipeline', code: '55', color: '#157a6b' },
-  { id: 2, name: 'Sales Pipeline', code: '56', color: '#0f9d55' },
-]
-
 type SeedSource = { id: number; name: string; system_key?: 'meta' | 'website' | 'instagram_bio' | 'facebook_bio'; kind: 'digital' | 'manual'; icon: string }
 
 /** Digital sources are fed by integrations; manual ones are picked when someone adds a lead by hand. */

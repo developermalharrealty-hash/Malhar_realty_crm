@@ -1,5 +1,5 @@
 // ===========================================================================
-// Catalog domain: pipelines, sources (with logos), projects (+ the /admin/meta
+// Catalog domain: sources (with logos), projects (+ the /admin/meta
 // bundle every signed-in user loads for dropdowns).
 // ===========================================================================
 import 'server-only'
@@ -10,7 +10,6 @@ import { cols, nextId } from '../../db/mongo'
 import { ROLE_LABELS, SOURCE_ICONS } from '../../db/types'
 import { leadScope } from '../leads/service'
 
-const HEX_RE = /^#[0-9a-fA-F]{6}$/
 const iconOf = (v: unknown, fallback = 'other') => ((SOURCE_ICONS as readonly string[]).includes(String(v)) ? String(v) : fallback)
 
 async function leadCountsBy(field: string): Promise<Map<number, number>> {
@@ -26,21 +25,18 @@ export function registerCatalogRoutes(r: Router) {
     const isAdmin = me.role === 'admin'
     const c = await cols()
     const p = { projection: { _id: 0 } }
-    const [pipelines, users, sources, projects] = await Promise.all([
-      c.pipelines.find({ active: true }, p).sort({ id: 1 }).toArray(),
-      c.users.find({}, { projection: { _id: 0, id: 1, name: 1, role: 1, active: 1, username: 1, email: 1, phone: 1, pipeline_id: 1 } }).sort({ name: 1 }).toArray(),
+    const [users, sources, projects] = await Promise.all([
+      c.users.find({}, { projection: { _id: 0, id: 1, name: 1, role: 1, active: 1, username: 1, email: 1, phone: 1 } }).sort({ name: 1 }).toArray(),
       c.sources.find({ active: true }, p).sort({ name: 1 }).toArray(),
       c.projects.find(isAdmin ? {} : { active: true }, p).sort({ name: 1 }).toArray(),
     ])
     return json({
-      pipelines: pipelines.map(({ id, name, code, color }) => ({ id, name, code, color })),
       employees: users.map((u) => ({
         id: u.id,
         name: u.name,
         role: u.role,
         active: u.active ? 1 : 0,
         username: u.username,
-        pipeline_id: u.pipeline_id,
         ...(isAdmin ? { email: u.email, phone: u.phone } : {}),
       })),
       sources: sources.map(({ id, name, icon, kind, system_key }) => ({ id, name, icon: icon || 'other', kind: kind || 'manual', system_key: system_key || null })),
@@ -111,7 +107,7 @@ export function registerCatalogRoutes(r: Router) {
   r.get('/projects', async (ctx) => {
     const me = await authenticate(ctx.req)
     const c = await cols()
-    const scope = leadScope(me, ctx.query.get('pipeline_id'))
+    const scope = leadScope(me)
     const [projects, leadRows, visitRows] = await Promise.all([
       c.projects.find(me.role === 'admin' ? {} : { active: true }, { projection: { _id: 0 } }).sort({ name: 1 }).toArray(),
       c.leads.aggregate<{ _id: number; n: number; hot: number; won: number }>([
@@ -166,63 +162,5 @@ export function registerCatalogRoutes(r: Router) {
     if (!res) throw notFound('Project not found')
     await audit(ctx, me, 'project.updated', `project:${id}`)
     return json({ project: { ...res, active: res.active ? 1 : 0 } })
-  })
-
-  // ----- Pipelines -----------------------------------------------------------
-  r.get('/admin/pipelines', async (ctx) => {
-    const me = await authenticate(ctx.req)
-    requireRole(me, 'admin')
-    const c = await cols()
-    const [list, counts] = await Promise.all([
-      c.pipelines.find({}, { projection: { _id: 0 } }).sort({ id: 1 }).toArray(),
-      leadCountsBy('pipeline_id'),
-    ])
-    return json({ pipelines: list.map((p) => ({ ...p, active: p.active ? 1 : 0, lead_count: counts.get(p.id) || 0 })) })
-  })
-
-  r.post('/admin/pipelines', async (ctx) => {
-    const me = await authenticate(ctx.req)
-    requireRole(me, 'admin')
-    const name = str(ctx.body.name, 60)
-    const code = str(ctx.body.code, 20).replace(/^#/, '')
-    const color = HEX_RE.test(String(ctx.body.color)) ? String(ctx.body.color) : '#157a6b'
-    if (name.length < 2 || !code) throw badRequest('Name and identifier are required.')
-    const c = await cols()
-    if (await c.pipelines.findOne({ code })) throw conflict('Another pipeline already uses this identifier.')
-    const doc = { id: await nextId('pipeline'), name, code, color, active: true, created_at: nowSql() }
-    await c.pipelines.insertOne(doc)
-    await audit(ctx, me, 'pipeline.created', `pipeline:${doc.id}`, name)
-    const { _id, ...rest } = doc as any
-    return json({ pipeline: { ...rest, active: 1, lead_count: 0 } }, 201)
-  })
-
-  r.patch('/admin/pipelines/:id', async (ctx) => {
-    const me = await authenticate(ctx.req)
-    requireRole(me, 'admin')
-    const id = requireIntId(ctx.params.id)
-    const c = await cols()
-    const set: Record<string, unknown> = {}
-    if (ctx.body.name !== undefined) {
-      const name = str(ctx.body.name, 60)
-      if (name.length < 2) throw badRequest('Please enter the pipeline name.')
-      set.name = name
-    }
-    if (ctx.body.code !== undefined) {
-      const code = str(ctx.body.code, 20).replace(/^#/, '')
-      if (!code) throw badRequest('Please enter the pipeline identifier.')
-      if (await c.pipelines.findOne({ code, id: { $ne: id } })) throw conflict('Another pipeline already uses this identifier.')
-      set.code = code
-    }
-    if (ctx.body.color !== undefined && HEX_RE.test(String(ctx.body.color))) set.color = String(ctx.body.color)
-    if (ctx.body.active !== undefined) {
-      if (!ctx.body.active && (await c.pipelines.countDocuments({ active: true, id: { $ne: id } })) === 0) {
-        throw badRequest('At least one active pipeline is required.')
-      }
-      set.active = !!ctx.body.active
-    }
-    const res = await c.pipelines.findOneAndUpdate({ id }, { $set: set }, { returnDocument: 'after', projection: { _id: 0 } })
-    if (!res) throw notFound('Pipeline not found')
-    await audit(ctx, me, 'pipeline.updated', `pipeline:${id}`)
-    return json({ pipeline: { ...res, active: res.active ? 1 : 0 } })
   })
 }

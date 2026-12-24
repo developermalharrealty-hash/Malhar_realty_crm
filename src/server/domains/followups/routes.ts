@@ -47,11 +47,10 @@ export function presentFollowups(list: FollowupDoc[], leads: Map<number, Pick<Le
 }
 
 /** Follow-up filter limited to the leads (or assignments) a user can see. */
-async function followupScope(user: UserDoc, pipelineParam: string | null): Promise<Record<string, any>> {
-  if (user.role === 'admin' && (!pipelineParam || pipelineParam === 'all')) return {}
+async function followupScope(user: UserDoc): Promise<Record<string, any>> {
+  if (user.role !== 'presales') return {}
   const { leads } = await cols()
-  const ids = await leads.find(leadScope(user, pipelineParam), { projection: { _id: 0, id: 1 } }).map((l) => l.id).toArray()
-  if (user.role === 'admin') return { lead_id: { $in: ids } }
+  const ids = await leads.find(leadScope(user), { projection: { _id: 0, id: 1 } }).map((l) => l.id).toArray()
   return { $or: [{ lead_id: { $in: ids } }, { assigned_to: user.id }] }
 }
 
@@ -59,7 +58,7 @@ export function registerFollowupRoutes(r: Router) {
   r.get('/followups', async (ctx) => {
     const user = await authenticate(ctx.req)
     const bucket = ctx.query.get('bucket') || 'today'
-    const scope = await followupScope(user, ctx.query.get('pipeline_id'))
+    const scope = await followupScope(user)
     const { start, end } = todayBounds()
     const c = await cols()
     const pending: Record<string, any> = { ...scope, status: 'pending' }

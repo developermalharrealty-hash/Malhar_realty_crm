@@ -11,9 +11,7 @@ import { nowSql } from '../../core/time'
 import { cols } from '../../db/mongo'
 import type { UserDoc } from '../../db/types'
 
-export async function sessionUser(user: UserDoc) {
-  const { pipelines } = await cols()
-  const pipe = (await pipelines.findOne({ id: user.pipeline_id })) || (await pipelines.findOne({}, { sort: { id: 1 } }))
+export function sessionUser(user: UserDoc) {
   return {
     id: user.id,
     name: user.name,
@@ -22,10 +20,6 @@ export async function sessionUser(user: UserDoc) {
     phone: user.phone,
     role: user.role,
     must_change_password: !!user.must_change_password,
-    pipeline_id: pipe ? pipe.id : 1,
-    pipeline_name: pipe ? pipe.name : 'Presales Pipeline',
-    pipeline_code: pipe ? pipe.code : '',
-    pipeline_color: pipe ? pipe.color : '#157a6b',
   }
 }
 
