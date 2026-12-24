@@ -20,6 +20,10 @@ export const CLOSED_STATUSES: LeadStatus[] = ['Win', 'Lost', 'Not Searching']
 /** Closing a lead as one of these requires a reason. */
 export const NOTE_REQUIRED_STATUSES: LeadStatus[] = ['Lost', 'Not Searching']
 
+/** Dropdown choices on the lead form (kept in step with ui.js). */
+export const BUDGETS = ['30-35 Lakh', '40-45 Lakh', '50 Lakh+', '60-70 Lakh', '70-80 Lakh', '90 Lakh+']
+export const CONFIGURATIONS = ['1 BHK', '2 BHK', '3 BHK', '4 BHK', 'Shop', 'Plot', 'Bungalow', 'Jodi Flat']
+
 export type LeadChannel = 'manual' | 'meta' | 'website' | 'instagram_bio' | 'facebook_bio'
 export const CHANNEL_LABELS: Record<LeadChannel, string> = {
   manual: 'Manual entry',
@@ -30,13 +34,15 @@ export const CHANNEL_LABELS: Record<LeadChannel, string> = {
 }
 
 export const CALL_OUTCOMES = ['Connected', 'Ringing', 'Busy', 'Switched Off', 'Out of Service', 'Wrong Number', 'Call Back Later'] as const
+/** Statuses offered after a connected call; any other outcome only offers Lost. */
+export const CONNECTED_CALL_STATUSES: LeadStatus[] = ['Hot', 'Warm', 'Cold', 'Not Searching', 'Lost']
 export type CallOutcome = (typeof CALL_OUTCOMES)[number]
 
 export const VISIT_CATEGORIES = ['Hot Visit', 'Warm Visit', 'Cold Visit', 'Follow-up'] as const
 export type VisitCategory = (typeof VISIT_CATEGORIES)[number]
 
 /** Brand / logo keys the UI knows how to draw for a source. */
-export const SOURCE_ICONS = ['meta', 'facebook', 'instagram', 'website', 'google', 'whatsapp', 'manual', 'walkin', 'phone', 'referral', 'broker', 'hoarding', 'newspaper', 'other'] as const
+export const SOURCE_ICONS = ['meta', 'facebook', 'instagram', 'website', 'google', 'whatsapp', 'youtube', 'manual', 'walkin', 'phone', 'referral', 'broker', 'hoarding', 'newspaper', 'other'] as const
 
 export interface UserDoc {
   id: number
@@ -127,6 +133,8 @@ export interface LeadDoc {
   presales_owner_id: number | null
   sales_owner_id: number | null
   requirements: string
+  budget?: string
+  configuration?: string
   property_interest: string
   remarks: string
   pipeline_id: number

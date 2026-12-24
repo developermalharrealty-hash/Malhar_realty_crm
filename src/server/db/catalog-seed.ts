@@ -23,6 +23,7 @@ export const SEED_SOURCES: SeedSource[] = [
   { id: 11, name: 'WhatsApp', kind: 'manual', icon: 'whatsapp' },
   { id: 12, name: 'Hoarding / Banner', kind: 'manual', icon: 'hoarding' },
   { id: 13, name: 'Newspaper', kind: 'manual', icon: 'newspaper' },
+  { id: 14, name: 'YouTube', kind: 'manual', icon: 'youtube' },
 ]
 
 /** System sources every database must have (added by migration when missing). */

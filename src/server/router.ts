@@ -1,6 +1,8 @@
 // ===========================================================================
 // API composition root: every domain registers its routes here.
 // ===========================================================================
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import 'server-only'
 import { authenticate, requireRole } from './core/auth'
 import { Router, clientIp, errorResponse, json, type RequestCtx } from './core/http'
@@ -63,6 +65,19 @@ registerExportRoutes(router)
 registerBookingRoutes(router)
 registerPrivacyRoutes(router)
 
+/** Changes with every deploy, so open tabs know when to load the new version. */
+let buildId = ''
+function currentBuild() {
+  if (!buildId) {
+    try {
+      buildId = readFileSync(path.join(process.cwd(), '.next', 'BUILD_ID'), 'utf8').trim()
+    } catch {
+      buildId = 'dev'
+    }
+  }
+  return buildId
+}
+
 // Lightweight poll used by every open screen (see startLive in app.js).
 router.get('/live', async (ctx) => {
   const me = await authenticate(ctx.req)
@@ -71,7 +86,7 @@ router.get('/live', async (ctx) => {
     counters.findOne({ _id: 'revision' }),
     notifications.countDocuments({ user_id: me.id, read_at: null }),
   ])
-  return json({ rev: rev?.seq || 0, unread })
+  return json({ rev: rev?.seq || 0, unread, build: currentBuild() })
 })
 
 /** Writes that change nothing other people can see. */

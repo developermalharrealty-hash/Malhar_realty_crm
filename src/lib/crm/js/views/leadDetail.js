@@ -8,7 +8,7 @@ import { state, api, can, isAdmin, loadMeta } from '../api.js'
 import {
   icon, esc, toast, initials, openSheet, closeSheet, confirmSheet, statusChip, sourceLogo,
   fmtDate, fmtMobile, fmtWhen, fmtDateShort, dayMonth, toLocalInput, avatarColor, formErrorHtml,
-  STATUS_META, STATUS_ORDER, CLOSED_STATUSES, NOTE_REQUIRED, CALL_OUTCOMES, VISIT_CATEGORIES, dueBucket, emptyState
+  STATUS_META, STATUS_ORDER, CLOSED_STATUSES, NOTE_REQUIRED, CALL_OUTCOMES, CONNECTED_CALL_STATUSES, VISIT_CATEGORIES, dueBucket, emptyState, whatsappUrl
 } from '../ui.js'
 import { ctx } from '../context.js'
 
@@ -101,6 +101,7 @@ export function renderLeadDetail(view, id) {
             <div class="info-label">Mobile</div>
             <div class="mobile-row">
               <span class="info-value mono accent">${esc(mobileDisplay)}</span>
+              ${whatsappUrl(lead.mobile) ? `<a class="wa-btn" href="${esc(whatsappUrl(lead.mobile))}" target="_blank" rel="noopener noreferrer" aria-label="Open WhatsApp chat with ${esc(lead.name)}">${sourceLogo('whatsapp', 22)} WhatsApp</a>` : ''}
               ${c.reveal_mobile ? `<button class="reveal-btn" type="button" data-action="toggle-mobile">${icon('eye', 12)} ${showMobile ? 'Hide' : 'Show'}</button>` : ''}
             </div>
           </div>
@@ -135,7 +136,9 @@ export function renderLeadDetail(view, id) {
       <section class="panel" aria-label="Requirements">
         <div class="panel-title">${icon('building', 14)} Requirements &amp; remarks</div>
         <div class="info-grid">
-          <div class="info-cell wide"><div class="info-label">Customer requirements</div><div class="info-value multiline ${lead.requirements ? '' : 'muted'}">${esc(lead.requirements || 'No requirements recorded yet.')}</div></div>
+          <div class="info-cell"><div class="info-label">Budget</div><div class="info-value">${esc(lead.budget || '—')}</div></div>
+          <div class="info-cell"><div class="info-label">Configuration</div><div class="info-value">${esc(lead.configuration || '—')}</div></div>
+          ${lead.requirements ? `<div class="info-cell wide"><div class="info-label">Other requirements</div><div class="info-value multiline">${esc(lead.requirements)}</div></div>` : ''}
           <div class="info-cell wide"><div class="info-label">Latest remark</div><div class="info-value multiline ${lead.remarks ? '' : 'muted'}">${esc(lead.remarks || 'No remarks yet.')}</div></div>
         </div>
       </section>
@@ -404,17 +407,22 @@ function ymdIst(offsetDays, hh = 11, mm = 0) {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(hh)}:${pad(mm)}`
 }
 
-function nowLocalIst() {
-  const d = new Date(Date.now() + 330 * 60000)
+function nowLocalIst(plusMinutes = 0) {
+  const d = new Date(Date.now() + (330 + plusMinutes) * 60000)
   const pad = (n) => String(n).padStart(2, '0')
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
 }
+
+/** "In 2 hours" is worked out when it is tapped, not when the sheet opened. */
+const inTwoHours = () => nowLocalIst(120)
+const todaySixPmPassed = () => ymdIst(0, 18) <= nowLocalIst()
 
 function followupPickerHtml(idPrefix, label = 'Next follow-up', required = false) {
   return `<div class="field">
     <label for="${idPrefix}-next">${esc(label)}${required ? ' *' : ' (optional)'}</label>
     <div class="quick-dates" data-qd="${idPrefix}">
-      <button type="button" data-v="${ymdIst(0, 18)}">Today 6 PM</button>
+      <button type="button" data-v="${inTwoHours()}" data-in2h>In 2 hours</button>
+      ${todaySixPmPassed() ? '' : `<button type="button" data-v="${ymdIst(0, 18)}">Today 6 PM</button>`}
       <button type="button" data-v="${ymdIst(1, 11)}">Tomorrow 11 AM</button>
       <button type="button" data-v="${ymdIst(2, 11)}">In 2 days</button>
       <button type="button" data-v="${ymdIst(7, 11)}">Next week</button>
@@ -433,6 +441,7 @@ function bindQuickDates(wrap, idPrefix) {
     const on = b.classList.contains('active')
     box.querySelectorAll('button').forEach((x) => x.classList.remove('active'))
     if (on) { input.value = ''; return }
+    if (b.hasAttribute('data-in2h')) b.dataset.v = inTwoHours()
     b.classList.add('active')
     input.value = b.dataset.v
   })
@@ -460,7 +469,8 @@ function statusOptionsHtml(current, list) {
 // Log call
 // ---------------------------------------------------------------------------
 function openCallSheet(view, id, lead) {
-  const quickStatuses = ['Hot', 'Warm', 'Cold', 'Not Searching', 'Lost'].filter((s) => s !== lead.status)
+  const leadClosed = CLOSED_STATUSES.includes(lead.status)
+  const statusChips = (list, active) => list.map((s) => `<button type="button" class="mini-chip mini-chip-summary ${s === active ? 'active' : ''}" data-st="${esc(s)}" style="--sc:${STATUS_META[s].color}" title="${esc(STATUS_META[s].hint)}"><b>${esc(s)}</b><small>${esc(STATUS_META[s].hint)}</small></button>`).join('')
   openSheet({
     title: 'How did the call go?',
     bodyHtml: `<div id="call-err"></div>
@@ -469,8 +479,8 @@ function openCallSheet(view, id, lead) {
       <div class="field"><label>Call outcome *</label>
         <div class="outcome-grid" id="call-outcomes">${CALL_OUTCOMES.map((o) => `<button type="button" class="outcome-opt tone-${o.tone}" data-outcome="${esc(o.key)}">${icon(o.icon, 16)}<span>${esc(o.key)}</span></button>`).join('')}</div>
       </div>
-      <div class="field" id="call-status-field" hidden><label>Update status ${CLOSED_STATUSES.includes(lead.status) ? '(optional)' : '*'}</label>
-        <div class="chip-row" id="call-status">${quickStatuses.map((s) => `<button type="button" class="mini-chip mini-chip-summary" data-st="${esc(s)}" style="--sc:${STATUS_META[s].color}" title="${esc(STATUS_META[s].hint)}"><b>${esc(s)}</b><small>${esc(STATUS_META[s].hint)}</small></button>`).join('')}</div>
+      <div class="field" id="call-status-field" hidden><label id="call-status-label">Update status</label>
+        <div class="chip-row" id="call-status"></div>
         <span class="hint" id="call-auto-hint"></span>
       </div>
       <div class="field"><label for="call-note">Note</label><textarea class="textarea" id="call-note" maxlength="1000" placeholder="What did the customer say?"></textarea></div>
@@ -483,6 +493,12 @@ function openCallSheet(view, id, lead) {
       const err = wrap.querySelector('#call-err')
       const statusField = wrap.querySelector('#call-status-field')
       const hint = wrap.querySelector('#call-auto-hint')
+      const syncHint = () => {
+        const auto = leadClosed ? null
+          : ['Ringing', 'Busy', 'Switched Off'].includes(outcome) && lead.status === 'New' ? 'Ringing'
+            : ['Out of Service', 'Wrong Number'].includes(outcome) && ['New', 'Ringing'].includes(lead.status) ? 'Out of Service' : null
+        hint.textContent = status ? (NOTE_REQUIRED.includes(status) ? 'Write the reason in the note.' : '') : auto ? `Status will change to “${auto}” automatically.` : ''
+      }
       wrap.querySelector('#call-dial').addEventListener('click', () => {
         ctx.suppressUnload = true
         setTimeout(() => { ctx.suppressUnload = false }, 3000)
@@ -493,12 +509,19 @@ function openCallSheet(view, id, lead) {
         if (!b) return
         outcome = b.dataset.outcome
         wrap.querySelectorAll('.outcome-opt').forEach((x) => x.classList.toggle('selected', x === b))
+        // Connected: every status. Nobody spoke: only Lost, and it is optional.
+        const connected = outcome === 'Connected'
+        const offered = connected ? CONNECTED_CALL_STATUSES : ['Lost']
+        if (!offered.includes(status)) status = connected && !leadClosed && offered.includes(lead.status) ? lead.status : null
+        wrap.querySelector('#call-status').innerHTML = statusChips(offered, status)
+        wrap.querySelector('#call-status-label').textContent = `Update status ${connected && !leadClosed ? '*' : '(optional)'}`
         statusField.hidden = false
-        const auto = ['Ringing', 'Busy', 'Switched Off'].includes(outcome) && ['New', 'Ringing'].includes(lead.status)
-          ? 'Ringing' : ['Out of Service', 'Wrong Number'].includes(outcome) && ['New', 'Ringing', 'Out of Service'].includes(lead.status) ? 'Out of Service' : null
-        hint.textContent = auto && auto !== lead.status && !status ? `Status will change to “${auto}” automatically.` : ''
-        if (['Ringing', 'Busy', 'Switched Off', 'Call Back Later'].includes(outcome) && !wrap.querySelector('#call-next').value) {
-          wrap.querySelector(`[data-qd="call"] [data-v="${outcome === 'Call Back Later' ? ymdIst(1, 11) : ymdIst(0, 18)}"]`)?.click()
+        syncHint()
+        const next = wrap.querySelector('#call-next')
+        if (['Ringing', 'Busy', 'Switched Off', 'Call Back Later'].includes(outcome) && !next.value) {
+          const pick = outcome === 'Call Back Later' ? ymdIst(1, 11) : ymdIst(0, 18)
+          const btn = wrap.querySelector(`[data-qd="call"] [data-v="${pick}"]`) || wrap.querySelector('[data-qd="call"] [data-in2h]')
+          btn?.click()
         }
       })
       wrap.querySelector('#call-status').addEventListener('click', (e) => {
@@ -508,17 +531,17 @@ function openCallSheet(view, id, lead) {
         wrap.querySelectorAll('#call-status .mini-chip').forEach((x) => x.classList.remove('active'))
         status = on ? null : b.dataset.st
         if (!on) b.classList.add('active')
-        hint.textContent = status && NOTE_REQUIRED.includes(status) ? 'Write the reason in the note.' : ''
+        syncHint()
       })
       const save = wrap.querySelector('#call-save')
       save.addEventListener('click', async () => {
         err.innerHTML = ''
         if (!outcome) { err.innerHTML = formErrorHtml('Choose how the call went.'); return }
-        if (!CLOSED_STATUSES.includes(lead.status) && !status) { err.innerHTML = formErrorHtml('Update the lead status.'); return }
+        if (outcome === 'Connected' && !leadClosed && !status) { err.innerHTML = formErrorHtml('Update the lead status.'); return }
         const note = wrap.querySelector('#call-note').value.trim()
         if (status && NOTE_REQUIRED.includes(status) && !note) { err.innerHTML = formErrorHtml(`Write the reason for marking this lead ${status}.`); return }
         const next = wrap.querySelector('#call-next').value
-        if (!CLOSED_STATUSES.includes(lead.status) && !CLOSED_STATUSES.includes(status) && !next) {
+        if (!leadClosed && !CLOSED_STATUSES.includes(status) && !next) {
           err.innerHTML = formErrorHtml('Choose the next follow-up date.'); return
         }
         busy(save, true)
@@ -618,12 +641,15 @@ async function openVisitSheet(view, id, lead) {
   const meta = await loadMeta().catch(() => state.meta)
   const projects = ((meta && meta.projects) || []).filter((p) => p.active)
   const selected = new Set(lead.project_id ? [lead.project_id] : [])
-  const chipsHtml = () => projects.map((p) => `<button type="button" class="proj-chip ${selected.has(p.id) ? 'active' : ''}" data-pid="${p.id}">${icon(selected.has(p.id) ? 'checkCircle' : 'building', 14)} ${esc(p.name)}</button>`).join('')
+  const optionsHtml = () => `<option value="">${selected.size ? 'Add another project' : 'Select project'}</option>` +
+    projects.filter((p) => !selected.has(p.id)).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')
+  const chipsHtml = () => projects.filter((p) => selected.has(p.id)).map((p) => `<button type="button" class="proj-chip active" data-pid="${p.id}" aria-label="Remove ${esc(p.name)}">${esc(p.name)} ${icon('x', 13)}</button>`).join('')
   openSheet({
     title: 'Visit done',
     bodyHtml: `<div id="visit-err"></div>
-      <div class="field"><label>Projects shown * <span class="hint" style="text-transform:none;letter-spacing:0">(select all that apply)</span></label>
-        <div class="proj-chips" id="visit-projects">${chipsHtml()}</div>
+      <div class="field"><label for="visit-project-pick">Projects shown * <span class="hint" style="text-transform:none;letter-spacing:0">(you can add more than one)</span></label>
+        <select class="select" id="visit-project-pick">${optionsHtml()}</select>
+        <div class="proj-chips picked" id="visit-projects">${chipsHtml()}</div>
         <div class="add-proj" id="add-proj">
           <input class="input" id="new-proj" type="text" maxlength="80" placeholder="Project not listed? Type its name" />
           <button type="button" class="btn btn-soft btn-sm" id="new-proj-add">${icon('plus', 14)} Add</button>
@@ -642,13 +668,20 @@ async function openVisitSheet(view, id, lead) {
       let category = null
       bindQuickDates(wrap, 'visit')
       const box = wrap.querySelector('#visit-projects')
+      const picker = wrap.querySelector('#visit-project-pick')
+      const syncProjects = () => {
+        box.innerHTML = chipsHtml()
+        picker.innerHTML = optionsHtml()
+      }
       box.addEventListener('click', (e) => {
         const b = e.target.closest('[data-pid]')
         if (!b) return
-        const pid = Number(b.dataset.pid)
-        if (selected.has(pid)) selected.delete(pid)
-        else selected.add(pid)
-        box.innerHTML = chipsHtml()
+        selected.delete(Number(b.dataset.pid))
+        syncProjects()
+      })
+      picker.addEventListener('change', () => {
+        if (picker.value) selected.add(Number(picker.value))
+        syncProjects()
       })
       wrap.querySelector('#new-proj-add').addEventListener('click', async () => {
         const input = wrap.querySelector('#new-proj')
@@ -659,7 +692,7 @@ async function openVisitSheet(view, id, lead) {
           const p = res.project
           if (!projects.some((x) => x.id === p.id)) projects.push({ ...p, active: 1 })
           selected.add(p.id)
-          box.innerHTML = chipsHtml()
+          syncProjects()
           input.value = ''
           err.innerHTML = ''
           loadMeta(true).catch(() => {})

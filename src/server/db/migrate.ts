@@ -8,7 +8,7 @@ import { nowSql } from '../core/time'
 import { SEED_SOURCES, SYSTEM_SOURCES } from './catalog-seed'
 import type { SourceDoc } from './types'
 
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 
 /** Guess a logo + kind for a source created before sources had icons. */
 function inferSource(s: SourceDoc): { icon: string; kind: 'digital' | 'manual' } {
@@ -65,10 +65,43 @@ async function v2SourcesWithLogos(db: Db) {
   }
 }
 
+/**
+ * Short source list for "Where did this lead come from?": Facebook Ads,
+ * Instagram, Website, Phone Call, WhatsApp, YouTube, Referral. Everything else
+ * is switched off, not deleted: old leads keep their source, integrations keep
+ * working, and an administrator can switch any of them on again.
+ */
+async function v3ShortSourceList(db: Db) {
+  const sources = db.collection<SourceDoc>('sources')
+  const counters = db.collection<{ _id: string; seq: number }>('counters')
+  const all = await sources.find({}).sort({ id: 1 }).toArray()
+  const keep: number[] = []
+  for (const [key, from, to] of [['meta', 'Meta Ads', 'Facebook Ads'], ['instagram_bio', 'Instagram Bio', 'Instagram'], ['website', '', '']] as const) {
+    const s = all.find((x) => x.system_key === key)
+    if (!s) continue
+    keep.push(s.id)
+    if (s.name === from && !all.some((x) => x.id !== s.id && x.name.toLowerCase() === to.toLowerCase())) await sources.updateOne({ id: s.id }, { $set: { name: to } })
+  }
+  for (const [name, icon] of [['Phone Call', 'phone'], ['WhatsApp', 'whatsapp'], ['YouTube', 'youtube'], ['Referral', 'referral']] as const) {
+    const s = all.find((x) => !x.system_key && x.name.toLowerCase() === name.toLowerCase()) || all.find((x) => !x.system_key && x.icon === icon)
+    if (s) {
+      keep.push(s.id)
+      if (s.icon !== icon) await sources.updateOne({ id: s.id }, { $set: { icon } })
+      continue
+    }
+    const c = await counters.findOneAndUpdate({ _id: 'source' }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' })
+    await sources.insertOne({ id: c!.seq, name, active: true, system_key: null, kind: 'manual', icon, created_at: nowSql() })
+    keep.push(c!.seq)
+  }
+  await sources.updateMany({ id: { $in: keep } }, { $set: { active: true } })
+  await sources.updateMany({ id: { $nin: keep } }, { $set: { active: false } })
+}
+
 export async function migrate(db: Db) {
   const settings = db.collection<{ _id: string; version?: number }>('settings')
   const current = (await settings.findOne({ _id: 'schema' }))?.version || 1
   if (current >= SCHEMA_VERSION) return
   if (current < 2) await v2SourcesWithLogos(db)
+  if (current < 3) await v3ShortSourceList(db)
   await settings.updateOne({ _id: 'schema' }, { $set: { version: SCHEMA_VERSION, migrated_at: nowSql() } }, { upsert: true })
 }

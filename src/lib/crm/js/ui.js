@@ -284,6 +284,12 @@ export function fmtMobile(v) {
   return d.length === 10 ? `+91 ${d.slice(0, 5)} ${d.slice(5)}` : raw
 }
 
+/** Link that opens a WhatsApp chat with this number (10-digit numbers are Indian). */
+export function whatsappUrl(mobile) {
+  const d = String(mobile || '').replace(/\D/g, '').replace(/^0+/, '')
+  return d.length < 8 ? '' : 'https://wa.me/' + (d.length === 10 ? '91' + d : d)
+}
+
 export function initials(name) {
   const parts = String(name || '').replace(/[_\-]+/g, ' ').trim().split(/\s+/).filter(Boolean)
   if (!parts.length) return '?'
@@ -301,7 +307,7 @@ export function debounce(fn, ms = 280) {
 
 export const STATUS_META = {
   New: { label: 'New', cls: 'status-new', color: '#1f4fd8', hint: 'Fresh enquiry, not worked yet' },
-  Hot: { label: 'Hot', cls: 'status-hot', color: '#e8590c', hint: 'Very interested, ready to book' },
+  Hot: { label: 'Hot', cls: 'status-hot', color: '#e8590c', hint: 'Very interested, ready to visit' },
   Warm: { label: 'Warm', cls: 'status-warm', color: '#c2740a', hint: 'Engaged, needs follow-up' },
   Cold: { label: 'Cold', cls: 'status-cold', color: '#2a5bd7', hint: 'Low interest, nurture slowly' },
   Ringing: { label: 'Ringing', cls: 'status-ringing', color: '#7c3aed', hint: 'Called, no answer yet' },
@@ -313,6 +319,10 @@ export const STATUS_META = {
 export const STATUS_ORDER = ['New', 'Hot', 'Warm', 'Cold', 'Ringing', 'Out of Service', 'Not Searching', 'Win', 'Lost']
 export const CLOSED_STATUSES = ['Win', 'Lost', 'Not Searching']
 export const NOTE_REQUIRED = ['Lost', 'Not Searching']
+/** Statuses offered after a connected call; any other outcome only offers Lost. */
+export const CONNECTED_CALL_STATUSES = ['Hot', 'Warm', 'Cold', 'Lost', 'Not Searching']
+export const BUDGETS = ['30-35 Lakh', '40-45 Lakh', '50 Lakh+', '60-70 Lakh', '70-80 Lakh', '90 Lakh+']
+export const CONFIGURATIONS = ['1 BHK', '2 BHK', '3 BHK', '4 BHK', 'Shop', 'Plot', 'Bungalow', 'Jodi Flat']
 export const CALL_OUTCOMES = [
   { key: 'Connected', icon: 'phone', tone: 'ok' },
   { key: 'Ringing', icon: 'bell', tone: 'warn' },
@@ -338,6 +348,7 @@ const LOGOS = {
   instagram: { bg: 'radial-gradient(circle at 30% 107%,#fdf497 0%,#fdf497 5%,#fd5949 45%,#d6249f 60%,#285aeb 90%)', svg: '<rect x="5" y="5" width="14" height="14" rx="4.2" fill="none" stroke="#fff" stroke-width="1.9"/><circle cx="12" cy="12" r="3.3" fill="none" stroke="#fff" stroke-width="1.9"/><circle cx="16.3" cy="7.7" r="1.1" fill="#fff"/>' },
   google: { bg: '#fff', border: true, svg: '<path d="M21 12.2c0-.7-.1-1.3-.2-1.9H12v3.6h5.1a4.4 4.4 0 0 1-1.9 2.9v2.4h3.1c1.8-1.7 2.7-4.1 2.7-7z" fill="#4285F4"/><path d="M12 21.5c2.6 0 4.7-.9 6.3-2.3l-3.1-2.4c-.9.6-2 .9-3.2.9-2.5 0-4.6-1.7-5.3-3.9H3.5v2.5A9.5 9.5 0 0 0 12 21.5z" fill="#34A853"/><path d="M6.7 13.8a5.7 5.7 0 0 1 0-3.6V7.7H3.5a9.5 9.5 0 0 0 0 8.6z" fill="#FBBC05"/><path d="M12 6.3c1.4 0 2.7.5 3.7 1.4l2.7-2.7A9.5 9.5 0 0 0 3.5 7.7l3.2 2.5C7.4 8 9.5 6.3 12 6.3z" fill="#EA4335"/>' },
   whatsapp: { bg: '#25d366', svg: '<path d="M19.6 11.7a7.6 7.6 0 0 1-11.2 6.7L4.5 19.6l1.3-3.8a7.6 7.6 0 1 1 13.8-4.1z" fill="none" stroke="#fff" stroke-width="1.7" stroke-linejoin="round"/><path d="M9.2 8.6c.2-.1.5-.2.8.1.3.3.6.9.7 1.2.1.3 0 .6-.2.8l-.4.5c.4 1 1.3 1.8 2.3 2.3l.5-.4c.2-.2.5-.2.8-.1.3.1 1 .5 1.2.8.2.3.2.6-.1.9-.4.5-1.1.8-1.8.7-2.8-.4-5.3-2.9-5.7-5.7-.1-.7.2-1.4.7-1.8z" fill="#fff"/>' },
+  youtube: { bg: '#ff0000', svg: '<rect x="3.5" y="6" width="17" height="12" rx="3.6" fill="#fff"/><path d="M10.2 9.3v5.4l4.7-2.7z" fill="#ff0000"/>' },
   website: { bg: 'linear-gradient(135deg,#0f766e,#14b8a6)', svg: '<circle cx="12" cy="12" r="7.5" fill="none" stroke="#fff" stroke-width="1.7"/><line x1="4.5" y1="12" x2="19.5" y2="12" stroke="#fff" stroke-width="1.7"/><path d="M12 4.5a11.5 11.5 0 0 1 0 15a11.5 11.5 0 0 1 0-15z" fill="none" stroke="#fff" stroke-width="1.7"/>' },
   manual: { bg: 'linear-gradient(135deg,#4338ca,#6366f1)', svg: '<path d="M15.5 5.5l3 3L9 18l-3.8.8L6 15z" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/><line x1="13.5" y1="7.5" x2="16.5" y2="10.5" stroke="#fff" stroke-width="1.8"/>' },
   walkin: { bg: 'linear-gradient(135deg,#ea580c,#fb923c)', svg: '<circle cx="13" cy="5.2" r="1.8" fill="#fff"/><path d="M10.2 20l1.6-5.2 2.3 2.2V20M9 12.5l1.8-4.3 3.4.9 1.5 2.7 2 .7M10.8 8.2 8.3 9.6 7.4 12" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' },
@@ -353,7 +364,7 @@ LOGOS.facebook_bio = LOGOS.facebook
 
 export const SOURCE_ICON_LABELS = {
   meta: 'Meta', facebook: 'Facebook', instagram: 'Instagram', website: 'Website', google: 'Google',
-  whatsapp: 'WhatsApp', manual: 'Manual', walkin: 'Walk-in', phone: 'Phone', referral: 'Referral',
+  whatsapp: 'WhatsApp', youtube: 'YouTube', manual: 'Manual', walkin: 'Walk-in', phone: 'Phone', referral: 'Referral',
   broker: 'Broker / CP', hoarding: 'Hoarding', newspaper: 'Newspaper', other: 'Other'
 }
 

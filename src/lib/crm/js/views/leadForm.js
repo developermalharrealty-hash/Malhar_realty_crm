@@ -2,7 +2,7 @@
 // MALHAR REALTY CRM — Create / edit lead form (bottom sheet)
 // ===========================================================================
 import { state, api, can, loadMeta } from '../api.js'
-import { icon, esc, toast, openSheet, closeSheet, formErrorHtml, sourceLogo } from '../ui.js'
+import { icon, esc, toast, openSheet, closeSheet, formErrorHtml, sourceLogo, BUDGETS, CONFIGURATIONS } from '../ui.js'
 import { ctx } from '../context.js'
 
 function selectHtml(name, list, selected, placeholder) {
@@ -18,6 +18,14 @@ function selectHtml(name, list, selected, placeholder) {
     `</select>`
   )
 }
+
+function choiceHtml(name, options, selected, placeholder) {
+  return selectHtml(name, options.map((x) => ({ id: x, name: x })), selected, placeholder)
+}
+
+/** Tile order in "Where did this lead come from?"; anything else follows by name. */
+const SOURCE_ORDER = ['meta', 'instagram', 'website', 'phone', 'whatsapp', 'youtube', 'referral']
+const sourceRank = (s) => (SOURCE_ORDER.indexOf(s.icon) + 1 || 99)
 
 /**
  * openLeadForm({ lead?, onSaved })
@@ -36,8 +44,11 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
   const presalesList = meta.employees.filter((e) => e.role === 'presales' || e.role === 'admin')
   const salesList = meta.employees.filter((e) => e.role === 'sales' || e.role === 'admin')
   const statuses = ['New', 'Hot', 'Warm', 'Cold', 'Ringing']
-  // Manual sources first ("where did this lead come from?"), integrations after.
-  const sources = [...meta.sources].sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'manual' ? -1 : 1))
+  const sources = [...meta.sources].sort((a, b) => sourceRank(a) - sourceRank(b) || a.name.localeCompare(b.name))
+  // An older lead may use a source that has been switched off since.
+  if (lead && lead.source_id && !sources.some((s) => s.id === lead.source_id)) {
+    sources.push({ id: lead.source_id, name: lead.source_name || 'Current source', icon: lead.source_icon || 'other' })
+  }
   let pickedSource = lead ? lead.source_id : null
 
   const bodyHtml = `<div id="lf-err"></div>
@@ -96,9 +107,15 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
       </div>
     </div>`
       : ''}
-    <div class="field">
-      <label for="lf-requirements">Customer requirements</label>
-      <textarea class="textarea" id="lf-requirements" name="requirements" placeholder="e.g. 2BHK, budget 55L, ready to move">${esc(lead ? lead.requirements || '' : '')}</textarea>
+    <div class="field-row">
+      <div class="field">
+        <label for="lf-budget">Budget</label>
+        ${choiceHtml('budget', BUDGETS, lead ? lead.budget : '', 'Select budget')}
+      </div>
+      <div class="field">
+        <label for="lf-configuration">Configuration</label>
+        ${choiceHtml('configuration', CONFIGURATIONS, lead ? lead.configuration : '', 'Select type')}
+      </div>
     </div>
     <div class="field">
       <label for="lf-interest">Property / project interest</label>
@@ -171,7 +188,8 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
           email: email || null,
           source_id: pickedSource,
           project_id: Number(wrap.querySelector('#lf-project_id').value) || null,
-          requirements: wrap.querySelector('#lf-requirements').value.trim(),
+          budget: wrap.querySelector('#lf-budget').value,
+          configuration: wrap.querySelector('#lf-configuration').value,
           property_interest: wrap.querySelector('#lf-interest').value.trim()
         }
         if (admin) {

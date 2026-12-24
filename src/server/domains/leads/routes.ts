@@ -11,7 +11,7 @@ import {
 import { isIsoDate, istDate, istRangeToUtc, normaliseClientDateTime, nowSql, parseSql } from '../../core/time'
 import { cols, nextId } from '../../db/mongo'
 import {
-  CALL_OUTCOMES, CLOSED_STATUSES, LEAD_STATUSES, NOTE_REQUIRED_STATUSES, VISIT_CATEGORIES,
+  BUDGETS, CALL_OUTCOMES, CLOSED_STATUSES, CONFIGURATIONS, CONNECTED_CALL_STATUSES, LEAD_STATUSES, NOTE_REQUIRED_STATUSES, VISIT_CATEGORIES,
   type CallOutcome, type FollowupDoc, type LeadDoc, type LeadStatus, type UserDoc, type VisitCategory,
 } from '../../db/types'
 import { loadLookups, userName } from '../catalog/lookups'
@@ -19,7 +19,7 @@ import { notifyAdmins, notifyUsers } from '../notifications/service'
 import { presentFollowups } from '../followups/routes'
 import {
   actionRequired, addActivity, assertCanClose, autoAssignedToday, completeDueFollowups, createLead,
-  distributionPool, getAccessibleLead, isClosed, leadScope, presentLead, touchLead,
+  distributionPool, getAccessibleLead, isClosed, leadScope, pickOption, presentLead, touchLead,
 } from './service'
 
 const EMPTY_COUNTS = () => {
@@ -283,6 +283,11 @@ export function registerLeadRoutes(r: Router) {
       const v = str(b[key], max)
       if (v !== (lead as any)[key]) { (set as any)[key] = v; changed.push(key.replace('_', ' ')) }
     }
+    for (const [key, options] of [['budget', BUDGETS], ['configuration', CONFIGURATIONS]] as const) {
+      if (b[key] === undefined) continue
+      const v = pickOption(b[key], options, key)
+      if (v !== (lead[key] || '')) { set[key] = v; changed.push(key) }
+    }
     if (!changed.length) {
       const lk = await loadLookups()
       return json({ lead: presentLead(lead, lk, { withMobile: true }) })
@@ -333,15 +338,19 @@ export function registerLeadRoutes(r: Router) {
     const note = str(ctx.body.note, 1000)
     if (isClosed(lead.status) && user.role !== 'admin') throw badRequest(`This lead is closed (${lead.status}).`)
 
-    // Open leads must have an explicit status update before the call can be saved.
+    // A connected call on an open lead needs a status (the current one may be kept).
+    // When nobody spoke, only Lost can be chosen; otherwise the status follows the call.
+    const connected = outcome === 'Connected'
     let to = String(ctx.body.status || '') as LeadStatus
-    if (!isClosed(lead.status)) {
-      if (!LEAD_STATUSES.includes(to) || to === lead.status) {
-        throw badRequest('Update the lead status.')
-      }
-    } else if (!LEAD_STATUSES.includes(to) || to === lead.status) {
-      to = '' as LeadStatus
+    if (to && !(connected ? CONNECTED_CALL_STATUSES : ['Lost']).includes(to)) {
+      throw badRequest(connected ? 'Choose a valid lead status.' : `After “${outcome}” the lead can only be marked Lost.`)
     }
+    if (!to && !isClosed(lead.status)) {
+      if (connected) throw badRequest('Update the lead status.')
+      if (['Ringing', 'Busy', 'Switched Off'].includes(outcome) && lead.status === 'New') to = 'Ringing'
+      if (['Out of Service', 'Wrong Number'].includes(outcome) && ['New', 'Ringing'].includes(lead.status)) to = 'Out of Service'
+    }
+    if (to === lead.status) to = '' as LeadStatus
     if (to && NOTE_REQUIRED_STATUSES.includes(to) && !note) throw badRequest(`Please write the reason for marking this lead ${to}.`)
     if (!isClosed(lead.status) && !CLOSED_STATUSES.includes(to) && !ctx.body.next_followup_at) {
       throw badRequest('Choose the next follow-up date.')

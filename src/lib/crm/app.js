@@ -465,12 +465,20 @@ async function announceNewNotifications(count) {
 const LIVE_MS = 5000
 let liveKey = null // what the open screen shows; null = unknown, so the first tick refreshes once
 let liveBusy = false
+let liveBuild = null // server version this tab started with
 async function liveTick() {
   if (liveBusy || !state.token || !state.user || document.visibilityState !== 'visible') return
   liveBusy = true
   try {
-    const { rev, unread } = await api('/live', { timeout: 8000 })
+    const { rev, unread, build } = await api('/live', { timeout: 8000 })
     applyUnread(unread)
+    // A new version was deployed: load it, but never while someone is typing or in a form.
+    if (build && !liveBuild) liveBuild = build
+    if (build && build !== liveBuild && !document.querySelector('.sheet-backdrop') && !document.activeElement?.matches('input, textarea, select')) {
+      ctx.suppressUnload = true
+      location.reload()
+      return
+    }
     const key = `${rev}:${unread}`
     // Wait while a form is open or text is being selected; the next tick tries again.
     if (key !== liveKey && !document.querySelector('.sheet-backdrop') && !String(window.getSelection())) {

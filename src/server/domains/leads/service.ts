@@ -9,7 +9,7 @@ import { badRequest, conflict, forbidden, isValidEmail, normaliseMobile, notFoun
 import { istDate, istRangeToUtc, nowSql } from '../../core/time'
 import { bumpRevision, cols, nextId } from '../../db/mongo'
 import {
-  CHANNEL_LABELS, CLOSED_STATUSES, LEAD_STATUSES,
+  BUDGETS, CHANNEL_LABELS, CLOSED_STATUSES, CONFIGURATIONS, LEAD_STATUSES,
   type ActivityDoc, type LeadChannel, type LeadDoc, type LeadMetaInfo, type LeadStatus, type UserDoc,
 } from '../../db/types'
 import { loadLookups, userName, type Lookups } from '../catalog/lookups'
@@ -55,6 +55,8 @@ export function presentLead(l: LeadDoc, lk: Lookups, opts: { withMobile?: boolea
     sales_owner_id: l.sales_owner_id,
     sales_owner_name: userName(lk, l.sales_owner_id),
     requirements: l.requirements || '',
+    budget: l.budget || '',
+    configuration: l.configuration || '',
     property_interest: l.property_interest || '',
     remarks: l.remarks || '',
     pipeline_id: l.pipeline_id,
@@ -259,6 +261,8 @@ export interface CreateLeadInput {
   presales_owner_id?: unknown
   sales_owner_id?: unknown
   requirements?: unknown
+  budget?: unknown
+  configuration?: unknown
   property_interest?: unknown
   remarks?: unknown
   pipeline_id?: unknown
@@ -277,6 +281,13 @@ export interface CreateLeadOptions {
 export interface CreateLeadResult {
   lead: LeadDoc
   created: boolean
+}
+
+/** Empty, or one of the fixed dropdown choices. */
+export function pickOption(v: unknown, options: string[], label: string): string {
+  const s = str(v, 40)
+  if (s && !options.includes(s)) throw badRequest(`Please choose a valid ${label}.`)
+  return s
 }
 
 async function resolveRef(colName: 'sources' | 'projects', v: unknown): Promise<number | null> {
@@ -359,6 +370,8 @@ export async function createLead(input: CreateLeadInput, actor: Actor, opts: Cre
     presales_owner_id: presalesOwner,
     sales_owner_id: salesOwner,
     requirements: str(input.requirements, 2000),
+    budget: pickOption(input.budget, BUDGETS, 'budget'),
+    configuration: pickOption(input.configuration, CONFIGURATIONS, 'configuration'),
     property_interest: str(input.property_interest, 500),
     remarks: str(input.remarks, 2000),
     pipeline_id: pipelineId,
