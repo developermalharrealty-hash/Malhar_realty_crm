@@ -2,7 +2,7 @@
 // MALHAR REALTY — Presales CRM · application entry (router + shell)
 // ===========================================================================
 import { state, api, setSession, clearSession, restoreToken, can, isAdmin, loadMeta, buildQuery } from './js/api.js'
-import { icon, toast, esc, initials, openSheet, closeSheet, confirmSheet, avatarColor, playChime } from './js/ui.js'
+import { icon, toast, esc, openSheet, closeSheet, confirmSheet, avatarColor, playChime } from './js/ui.js'
 import { ctx } from './js/context.js'
 import { renderLogin } from './js/views/login.js'
 import { renderLeads, markLeadsDirty } from './js/views/leads.js'
@@ -94,12 +94,19 @@ function bottomNavHtml(active) {
       ? { key: 'bookings', label: 'Bookings', ico: 'receipt', href: '#/bookings' }
       : { key: 'my-report', label: 'My Report', ico: 'clipboard', href: '#/my-report' }
   ]
+  // Side bar only (computers): the phone bottom bar has room for five tabs.
+  if (isAdmin()) {
+    items.push(
+      { key: 'employees', label: 'Employees & distribution', ico: 'user', href: '#/admin/employees', side: true },
+      { key: 'my-report', label: 'Team daily report', ico: 'clipboard', href: '#/my-report', side: true }
+    )
+  }
   const overdue = ctx.fuCounts.overdue || 0
   return items
     .map(
-      (it) => `<a class="nav-item ${it.key === active ? 'active' : ''}" href="${it.href}" data-nav="${it.key}">
+      (it) => `<a class="nav-item ${it.side ? 'nav-side' : ''} ${it.key === active ? 'active' : ''}" href="${it.href}" data-nav="${it.key}">
         <span class="nav-ico">${icon(it.ico, 21, it.key === active ? 2.3 : 2)}</span>
-        <span>${it.label}</span>
+        <span>${esc(it.label)}</span>
         ${it.key === 'followups' && overdue > 0 ? `<span class="nav-badge">${overdue > 99 ? '99+' : overdue}</span>` : ''}
       </a>`
     )
@@ -118,9 +125,11 @@ function openDrawer() {
   wrap.innerHTML = `<aside class="drawer" role="dialog" aria-label="Menu">
     <div class="drawer-head">
       <div class="drawer-brand"><img src="/static/brand/logo-full.png" alt="Malhar Realty" /></div>
-      <div class="dh-avatar">${esc(initials(u.name))}</div>
-      <div class="dh-name">${esc(u.name)}</div>
-      <div class="dh-role">${esc(roleLabel(u.role))}${u.email ? ' · ' + esc(u.email) : ''}</div>
+      <div class="dh-text">
+        <div class="dh-name">${esc(u.name)}</div>
+        <div class="dh-role">${esc(roleLabel(u.role))}</div>
+        ${u.email ? `<div class="dh-role">${esc(u.email)}</div>` : ''}
+      </div>
     </div>
     <div class="drawer-section">
       <div class="ds-title">Workspace</div>
@@ -307,6 +316,8 @@ function renderRoute() {
     activeNav = 'leads'
     showNav = false
     headerMode = 'none'
+  } else if (seg[0] === 'admin' && (seg[1] || 'employees') === 'employees' && isAdmin() && window.matchMedia('(min-width: 900px)').matches) {
+    activeNav = 'employees' // opened from the side bar, so keep the side bar
   } else if (seg[0] === 'admin') {
     activeNav = 'leads'
     showNav = false
@@ -319,7 +330,7 @@ function renderRoute() {
   else if (seg[0] === 'visits') activeNav = 'visits'
   else if (seg[0] === 'dashboard' || seg[0] === 'reports') activeNav = 'dashboard'
   else if (seg[0] === 'bookings' || seg[0] === 'sales') activeNav = isAdmin() ? 'bookings' : 'dashboard'
-  else if (seg[0] === 'my-report') activeNav = isAdmin() ? '' : 'my-report'
+  else if (seg[0] === 'my-report') activeNav = 'my-report'
   else activeNav = 'leads'
 
   // The action lock belongs to one lead screen only.

@@ -617,7 +617,7 @@ svg { display: block; }
     transform: none;
     grid-column: 1;
     grid-row: 2;
-    width: 236px;
+    width: 264px;
     max-width: none;
     height: 100%;
     display: flex;
@@ -703,6 +703,7 @@ svg { display: block; }
   place-items: center;
 }
 .nav-item { position: relative; }
+@media (max-width: 899.98px) { .nav-item.nav-side { display: none; } }
 
 /* --------------------------------------------------------------------------
    Floating action button
@@ -780,6 +781,14 @@ svg { display: block; }
   color: #fff;
 }
 .back-btn:active { background: rgba(255, 255, 255, 0.28); }
+
+/* A page opened from the side bar already has the green header above it */
+@media (min-width: 900px) {
+  #header-slot:has(.app-header) ~ #view .sub-header { height: 62px; padding: 0 24px; background: #fff; color: var(--ink); box-shadow: none; border-bottom: 1px solid var(--line); }
+  #header-slot:has(.app-header) ~ #view .sub-header .sub-title p { color: var(--muted); }
+  #header-slot:has(.app-header) ~ #view .sub-header .back-btn { background: var(--brand-soft); color: var(--brand); }
+  #header-slot:has(.app-header) ~ #view .sub-header .back-btn[aria-label='Back'] { display: none; }
+}
 
 /* --------------------------------------------------------------------------
    Sections & cards (detail page)
@@ -1332,21 +1341,14 @@ svg { display: block; }
 @keyframes drawerIn { from { transform: translateX(-30px); opacity: 0.5; } to { transform: none; opacity: 1; } }
 
 .drawer-head {
-  padding: 16px 16px 14px;
+  display: flex; align-items: center; gap: 12px;
+  padding: 16px;
   background: linear-gradient(120deg, #157a6b 0%, #157a6b 60%, #1f9483 100%);
   color: #fff;
 }
-.drawer-head .dh-avatar {
-  width: 46px; height: 46px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.2);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  display: grid; place-items: center;
-  font-size: 17px; font-weight: 800;
-  margin-bottom: 10px;
-}
-.drawer-head .dh-name { font-size: 16px; font-weight: 700; }
-.drawer-head .dh-role { font-size: 11.5px; color: rgba(255, 255, 255, 0.82); margin-top: 2px; }
+.drawer-head .dh-text { flex: 1; min-width: 0; }
+.drawer-head .dh-name { font-size: 16px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.drawer-head .dh-role { font-size: 11.5px; color: rgba(255, 255, 255, 0.82); margin-top: 2px; overflow-wrap: anywhere; }
 
 .drawer-section { padding: 10px 10px 2px; }
 .drawer-section .ds-title {
@@ -1488,7 +1490,7 @@ svg { display: block; }
 .bar-row .br-name { font-weight: 600; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar-row .br-val { font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; font-size: 11.5px; }
 .bar-track { height: 8px; border-radius: 999px; background: #eef1f8; overflow: hidden; }
-.bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #1f9483, #4fc3a1); transition: width 0.4s ease; }
+.bar-fill { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #1f9483, #4fc3a1); transition: width 0.4s ease; }
 
 .trend-wrap { width: 100%; overflow: hidden; }
 .trend-svg { width: 100%; height: 132px; display: block; }
@@ -1511,7 +1513,7 @@ svg { display: block; }
 
 .emp-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 .emp-row:first-child { border-top: 0; padding-top: 2px; }
-.emp-row .emp-avatar { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 12px; flex: none; }
+.emp-avatar { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 12px; flex: none; }
 .emp-row .emp-main { flex: 1; min-width: 0; }
 .emp-row .emp-name { font-size: 13.5px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .emp-row .emp-sub { font-size: 11px; color: var(--muted); margin-top: 1px; }
@@ -1577,8 +1579,8 @@ button.row-card { text-align: left; width: 100%; }
 }
 
 /* Brand logo in drawer */
-.drawer-brand { display: flex; align-items: center; gap: 8px; }
-.drawer-brand img { height: 40px; width: auto; background: #fff; border-radius: 8px; padding: 3px 5px; }
+.drawer-brand { flex: none; }
+.drawer-brand img { display: block; height: 60px; width: auto; background: #fff; border-radius: 12px; padding: 6px 8px; }
 .hdr-logo { width: 30px; height: 30px; border-radius: 9px; background: #fff; display: grid; place-items: center; flex: none; }
 .hdr-logo img { width: 20px; height: 20px; object-fit: contain; }
 .about-logo { display: block; width: 190px; max-width: 70%; margin: 4px auto 14px; }
