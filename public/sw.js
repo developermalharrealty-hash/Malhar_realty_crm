@@ -50,8 +50,11 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone()
-          caches.open(SHELL_CACHE).then((c) => c.put('/', copy)).catch(() => {})
+          // Only the CRM itself is the offline screen, not public pages like /privacy.
+          if (url.pathname === '/') {
+            const copy = res.clone()
+            caches.open(SHELL_CACHE).then((c) => c.put('/', copy)).catch(() => {})
+          }
           return res
         })
         .catch(() => caches.match('/'))
