@@ -219,7 +219,8 @@ function renderBody(view) {
 
     <div class="dash-grid">${boxes}</div>
 
-    <div class="panel" style="margin-top:12px">
+    <div class="dash-panels">
+    <div class="panel">
       <div class="panel-title">${icon('fire', 14)} Hot leads <span class="panel-extra">${sc.Hot || 0} total</span></div>
       ${hot}
     </div>
@@ -233,7 +234,7 @@ function renderBody(view) {
       </div>
     </div>` : ''}
 
-    <div class="panel" style="margin-top:10px">
+    <div class="panel">
       <div class="panel-title">${icon('trend', 14)} Lead trend <span class="panel-extra">last 14 days · ${trendTotal} leads</span></div>
       ${trendChart(recent)}
     </div>
@@ -256,6 +257,7 @@ function renderBody(view) {
     <div class="panel">
       <div class="panel-title">${icon('users', 14)} ${admin ? 'Employee performance' : 'My performance'}</div>
       ${empHtml}
+    </div>
     </div>
   `
   slot.querySelectorAll('[data-box]').forEach((b) => b.addEventListener('click', () => openLeadsWith(b.dataset.box)))

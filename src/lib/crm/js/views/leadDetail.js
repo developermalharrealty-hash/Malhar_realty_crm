@@ -58,6 +58,9 @@ export function renderLeadDetail(view, id) {
   const visits = data.visits || []
   const calls = data.calls || []
 
+  const oldPage = view.querySelector('.lead-page')
+  const sameLead = !!oldPage && oldPage.dataset.lead === String(lead.id)
+  const scrolls = sameLead ? [...view.querySelectorAll('.lead-col, .lead-page .visit-list, .lead-page .fu-list, .lead-page .timeline')].map((el) => el.scrollTop) : []
   view.innerHTML = `<header class="sub-header">
       <button class="back-btn" type="button" data-action="go-back" aria-label="Back">${icon('chevronLeft', 20)}</button>
       <div class="sub-title">
@@ -66,8 +69,10 @@ export function renderLeadDetail(view, id) {
       </div>
       ${c.edit ? `<button class="back-btn" type="button" data-action="edit-lead" aria-label="Edit lead">${icon('note', 18)}</button>` : '<span style="width:6px"></span>'}
     </header>
-    <div class="page">
+    <div class="page lead-page" data-lead="${lead.id}">
       ${req ? actionBannerHtml(req) : ''}
+      <div class="lead-cols">
+      <div class="lead-col">
       <section class="lead-hero" aria-label="Lead summary">
         <div class="lh-top">
           <div class="lh-avatar" style="background:${esc(color)}">${esc(initials(lead.name))}</div>
@@ -109,7 +114,7 @@ export function renderLeadDetail(view, id) {
             <div class="info-label">Lead source</div>
             <div class="info-value src-inline">${sourceLogo(lead.source_icon || 'other', 18)} ${esc(lead.source_name || '—')}</div>
           </div>
-          <div class="info-cell"><div class="info-label">Came via</div><div class="info-value">${esc(lead.channel_label || 'Manual entry')}</div></div>
+          <div class="info-cell" data-repeat><div class="info-label">Came via</div><div class="info-value">${esc(lead.channel_label || 'Manual entry')}</div></div>
           <div class="info-cell"><div class="info-label">Email</div><div class="info-value">${esc(lead.email || '—')}</div></div>
           <div class="info-cell"><div class="info-label">Presales owner</div><div class="info-value">${esc(lead.presales_owner_name || 'Unassigned')}${lead.assigned_via === 'auto' ? ' <span class="pill" style="font-size:9.5px">Auto</span>' : ''}</div></div>
           <div class="info-cell"><div class="info-label">Sales owner</div><div class="info-value">${esc(lead.sales_owner_name || 'Unassigned')}</div></div>
@@ -121,18 +126,6 @@ export function renderLeadDetail(view, id) {
       ${lead.form_info ? formInfoHtml(lead) : ''}
       ${lead.meta ? metaHtml(lead) : ''}
 
-      <section class="panel" aria-label="Site visits">
-        <div class="panel-title">${icon('map', 14)} Site visits <span class="panel-extra">${visits.length} done</span></div>
-        ${visits.length ? `<div class="visit-list">${visits.map(visitItemHtml).join('')}</div>` : `<p class="muted-p">No site visit yet. After the customer visits, record which projects were shown and how it went.</p>`}
-        ${closed ? '' : `<button class="btn btn-soft btn-sm btn-block" type="button" data-action="visit" style="margin-top:10px">${icon('plus', 14)} Visit done</button>`}
-      </section>
-
-      <section class="panel" aria-label="Follow-ups">
-        <div class="panel-title">${icon('calendar', 14)} Follow-ups <span class="panel-extra">${pendingFu.length} pending</span></div>
-        ${pendingFu.length ? `<div class="fu-list">${pendingFu.map(followupItemHtml).join('')}</div>` : `<p class="muted-p">${closed ? 'This lead is closed.' : 'No pending follow-ups. Schedule one to keep this lead moving.'}</p>`}
-        ${closed ? '' : `<button class="btn btn-ghost btn-sm btn-block" type="button" data-action="schedule-followup" style="margin-top:10px">${icon('plus', 14)} Schedule follow-up</button>`}
-      </section>
-
       <section class="panel" aria-label="Requirements">
         <div class="panel-title">${icon('building', 14)} Requirements &amp; remarks</div>
         <div class="info-grid">
@@ -142,8 +135,24 @@ export function renderLeadDetail(view, id) {
           <div class="info-cell wide"><div class="info-label">Latest remark</div><div class="info-value multiline ${lead.remarks ? '' : 'muted'}">${esc(lead.remarks || 'No remarks yet.')}</div></div>
         </div>
       </section>
+      </div>
+      <div class="lead-col lead-col-work">
+      <section class="panel" aria-label="Site visits">
+        <div class="panel-title">${icon('map', 14)} Site visits <span class="panel-extra">${visits.length} done</span></div>
+        ${visits.length ? `<div class="visit-list">${visits.map(visitItemHtml).join('')}</div>` : `<p class="muted-p">No site visit yet. After the customer visits, record which projects were shown and how it went.</p>`}
+        ${closed ? '' : `<button class="btn btn-soft btn-sm btn-block" type="button" data-action="visit" data-repeat style="margin-top:10px">${icon('plus', 14)} Visit done</button>`}
+      </section>
 
-      <section class="panel" aria-label="Activity history">
+      <section class="panel" aria-label="Follow-ups">
+        <div class="panel-title">${icon('calendar', 14)} Follow-ups <span class="panel-extra">${pendingFu.length} pending</span></div>
+        ${pendingFu.length ? `<div class="fu-list">${pendingFu.map(followupItemHtml).join('')}</div>` : `<p class="muted-p">${closed ? 'This lead is closed.' : 'No pending follow-ups. Schedule one to keep this lead moving.'}</p>`}
+        ${closed ? '' : `<button class="btn btn-ghost btn-sm btn-block" type="button" data-action="schedule-followup" data-repeat style="margin-top:10px">${icon('plus', 14)} Schedule follow-up</button>`}
+      </section>
+
+
+      </div>
+      <div class="lead-col lead-col-history">
+      <section class="panel lead-history" aria-label="Activity history">
         <div class="panel-title">${icon('clock', 14)} Activity history <span class="panel-extra">${calls.length} call${calls.length === 1 ? '' : 's'} · ${(data.activities || []).length} events</span></div>
         ${activityListHtml(data.activities || [])}
       </section>
@@ -152,7 +161,11 @@ export function renderLeadDetail(view, id) {
         ${c.assign ? `<button class="btn btn-ghost btn-sm" type="button" data-action="reassign">${icon('swap', 15)} Reassign</button>` : ''}
         ${c.booking ? `<button class="btn btn-primary btn-sm" type="button" data-action="booking">${icon('receipt', 15)} Create booking</button>` : ''}
       </div>` : ''}
+      </div>
+      </div>
     </div>`
+  // Desktop columns scroll on their own: a live refresh must not jump them to the top.
+  if (sameLead) view.querySelectorAll('.lead-col, .lead-page .visit-list, .lead-page .fu-list, .lead-page .timeline').forEach((el, i) => { el.scrollTop = scrolls[i] || 0 })
 
   bindDetailActions(view, id)
   armGuard(view, id)

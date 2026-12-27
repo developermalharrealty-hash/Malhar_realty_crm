@@ -31,7 +31,7 @@ async function load(view) {
       body.querySelector('[data-add-empty]')?.addEventListener('click', () => openProjectSheet(view, null))
       return
     }
-    body.innerHTML = `<div class="list-gap">${list.map((p) => `<div class="proj-card ${p.active ? '' : 'off'}">
+    body.innerHTML = `<div class="list-gap wide-cols">${list.map((p) => `<div class="proj-card ${p.active ? '' : 'off'}">
         <div class="pc-top">
           <span class="rc-icon">${icon('building', 18)}</span>
           <div class="pc-head"><b>${esc(p.name)}${p.active ? '' : ' <span class="pill grey" style="font-size:9.5px">Off</span>'}</b><span>${icon('pin', 11)} ${esc(p.location || 'Location not set')}</span></div>

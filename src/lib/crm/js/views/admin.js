@@ -100,7 +100,7 @@ async function loadEmployees(view, body) {
     body.querySelector('[data-admin-add]')?.addEventListener('click', () => openAddSheet(view))
     return
   }
-  body.innerHTML = `${distributionHtml(dist)}<div class="list-gap">${list
+  body.innerHTML = `${distributionHtml(dist)}<div class="list-gap wide-cols">${list
     .map(
       (e) => `<button type="button" class="row-card" data-emp="${e.id}">
         <span class="rc-icon" style="background:${esc(avatarColor(null, e.name))}20;color:${esc(avatarColor(null, e.name))}">${esc(initials(e.name))}</span>
