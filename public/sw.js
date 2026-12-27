@@ -2,7 +2,7 @@
 //  • app-shell cache for offline start
 //  • API is always network-only (private CRM data is never cached)
 //  • Chrome push notifications (new leads, assignments, follow-up reminders)
-const VERSION = 'malhar-crm-v5'
+const VERSION = 'malhar-crm-v6'
 const SHELL_CACHE = `${VERSION}-shell`
 const SHELL_ASSETS = [
   '/',
@@ -26,8 +26,16 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('malhar-crm-') && k !== SHELL_CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
+      .then(async (keys) => {
+        const old = keys.filter((k) => k.startsWith('malhar-crm-') && k !== SHELL_CACHE)
+        await Promise.all(old.map((k) => caches.delete(k)))
+        await self.clients.claim()
+        // Upgrading from an older worker: reload its open pages so nobody stays on an old CRM.
+        if (old.length) {
+          const pages = await self.clients.matchAll({ type: 'window' })
+          await Promise.all(pages.map((c) => c.navigate(c.url).catch(() => {})))
+        }
+      })
   )
 })
 

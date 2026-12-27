@@ -20,20 +20,25 @@ function urlBase64ToUint8Array(base64String) {
   return out
 }
 
-async function registration() {
-  const reg = await navigator.serviceWorker.getRegistration('/')
-  if (reg) return reg
-  return navigator.serviceWorker.register('/sw.js?v=5', { scope: '/' })
+export function registerWorker() {
+  return navigator.serviceWorker.register('/sw.js?v=6', { scope: '/', updateViaCache: 'none' })
 }
 
 /** Ask for permission (if needed) and register this browser with the server. */
-export async function enablePush() {
+let enabling = null
+export function enablePush() {
+  // Two calls at once would register the same device twice.
+  enabling = enabling || subscribe().finally(() => { enabling = null })
+  return enabling
+}
+
+async function subscribe() {
   if (!pushSupported()) throw new Error('This browser does not support notifications. Use Google Chrome.')
   if (!window.isSecureContext) throw new Error('Notifications need HTTPS. Open the CRM using its https:// address.')
   let perm = Notification.permission
   if (perm === 'default') perm = await Notification.requestPermission()
   if (perm !== 'granted') throw new Error('Notifications are blocked. Allow them from the lock icon in the address bar.')
-  const reg = await registration()
+  const reg = await registerWorker()
   await navigator.serviceWorker.ready
   const { publicKey } = await api('/notifications/vapid-public-key')
   let sub = await reg.pushManager.getSubscription()

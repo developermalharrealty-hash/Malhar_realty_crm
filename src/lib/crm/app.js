@@ -18,7 +18,7 @@ import { renderProjects } from './js/views/projects.js'
 import { renderBookings } from './js/views/bookings.js'
 import { startPrivacyShield, stopPrivacyShield } from './js/privacy.js'
 ctx.restartPrivacy = () => startPrivacyShield()
-import { syncPushSilently, pushPermission, pushSupported, enablePush, disablePush } from './js/push.js'
+import { syncPushSilently, pushPermission, pushSupported, enablePush, disablePush, registerWorker } from './js/push.js'
 import './js/views/leadForm.js'
 
 const root = () => document.getElementById('root')
@@ -414,7 +414,17 @@ async function announceNewNotifications(count) {
 const LIVE_MS = 5000
 let liveKey = null // what the open screen shows; null = unknown, so the first tick refreshes once
 let liveBusy = false
-let liveBuild = null // server version this tab started with
+// The version this page was loaded with (not the server's), so even a stored old page notices it is old.
+const PAGE_BUILD = document.querySelector('meta[name="crm-build"]')?.content || ''
+/** Load the newest version; at most once per version, so it can never loop. */
+async function loadNewVersion(build) {
+  if (sessionStorage.getItem('mr_build') === build) return false
+  sessionStorage.setItem('mr_build', build)
+  ctx.suppressUnload = true
+  if ('caches' in window) await caches.keys().then((ks) => Promise.all(ks.map((k) => caches.delete(k)))).catch(() => {})
+  location.reload()
+  return true
+}
 async function liveTick() {
   if (liveBusy || !state.token || !state.user || document.visibilityState !== 'visible') return
   liveBusy = true
@@ -422,11 +432,8 @@ async function liveTick() {
     const { rev, unread, build } = await api('/live', { timeout: 8000 })
     applyUnread(unread)
     // A new version was deployed: load it, but never while someone is typing or in a form.
-    if (build && !liveBuild) liveBuild = build
-    if (build && build !== liveBuild && !document.querySelector('.sheet-backdrop') && !document.activeElement?.matches('input, textarea, select')) {
-      ctx.suppressUnload = true
-      location.reload()
-      return
+    if (build && build !== PAGE_BUILD && !document.querySelector('.sheet-backdrop') && !document.activeElement?.matches('input, textarea, select')) {
+      if (await loadNewVersion(build)) return
     }
     const key = `${rev}:${unread}`
     // Wait while a form is open or text is being selected; the next tick tries again.
@@ -460,19 +467,35 @@ if ('serviceWorker' in navigator) {
   })
 }
 
-/** Ask once per device to turn on Chrome notifications. */
+/**
+ * Ask to turn on notifications, again every day until they are on. Where the
+ * browser will not let us ask (blocked, or iPhone), show how to allow them.
+ */
 function maybePromptPush() {
-  if (!pushSupported() || pushPermission() !== 'default' || !window.isSecureContext) return
-  if (localStorage.getItem('mr_push_prompted')) return
-  localStorage.setItem('mr_push_prompted', '1')
+  if (!window.isSecureContext || pushPermission() === 'granted') return
+  const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  const blocked = pushPermission() === 'denied'
+  if (!pushSupported() && !iphone) return
+  if (Date.now() - Number(localStorage.getItem('mr_push_asked') || 0) < 24 * 3600 * 1000) return
+  const canAsk = pushSupported() && !blocked
+  const steps = !pushSupported()
+    ? 'On iPhone: tap the <b>Share</b> button, choose <b>Add to Home Screen</b>, then open the CRM from the new icon and turn on notifications.'
+    : iphone
+      ? 'Notifications are blocked. Open iPhone <b>Settings → Notifications → Malhar CRM</b> and turn on <b>Allow Notifications</b>.'
+      : 'Notifications are blocked in this browser. Tap the icon left of the web address, open <b>Permissions</b> or <b>Site settings</b>, set <b>Notifications</b> to <b>Allow</b>, then reload the CRM.'
   setTimeout(() => {
+    if (document.querySelector('.sheet-backdrop')) return // never cover an open form
+    localStorage.setItem('mr_push_asked', String(Date.now()))
     openSheet({
-      title: 'Turn on notifications?',
-      bodyHtml: `<p style="margin:0 2px 6px;font-size:13px;color:#4a5273;line-height:1.55">Get a Chrome alert the moment a new lead is assigned to you, a Meta lead arrives, or a follow-up is due — even when this tab is closed.</p>`,
-      footerHtml: `<button type="button" class="btn btn-ghost" data-close>Not now</button>
-        <button type="button" class="btn btn-primary" id="push-yes">${icon('bell', 16)} Turn on</button>`,
-      onMount(wrap, close) {
-        wrap.querySelector('#push-yes').addEventListener('click', async () => {
+      title: 'Turn on notifications',
+      bodyHtml: `<p style="margin:0 2px 6px;font-size:13px;color:#4a5273;line-height:1.55">Get an alert the moment a new lead is assigned to you or a follow-up is due, even when the CRM is closed.</p>
+        ${canAsk ? '' : `<p style="margin:10px 2px 6px;font-size:13px;color:#2b3152;line-height:1.55">${steps}</p>`}`,
+      footerHtml: canAsk
+        ? `<button type="button" class="btn btn-ghost" data-close>Not now</button>
+        <button type="button" class="btn btn-primary" id="push-yes">${icon('bell', 16)} Turn on</button>`
+        : '<button type="button" class="btn btn-primary" data-close>OK</button>',
+      onMount(wrap) {
+        wrap.querySelector('#push-yes')?.addEventListener('click', async () => {
           try {
             await enablePush()
             toast('Notifications turned on', 'ok')
@@ -494,9 +517,7 @@ async function boot() {
 
   // Register service worker (PWA)
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js?v=5', { scope: '/' }).catch(() => {})
-    })
+    registerWorker().catch(() => {})
   }
 
   restoreToken()
@@ -521,6 +542,7 @@ async function boot() {
 
   root().innerHTML = shellHtml()
   renderRoute()
+  maybePromptPush()
 }
 
 // Re-render on hash change (unless the open lead still needs an action).

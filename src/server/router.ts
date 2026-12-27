@@ -1,10 +1,9 @@
 // ===========================================================================
 // API composition root: every domain registers its routes here.
 // ===========================================================================
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import 'server-only'
 import { authenticate, requireRole } from './core/auth'
+import { currentBuild } from './core/build'
 import { Router, clientIp, errorResponse, json, type RequestCtx } from './core/http'
 import { env } from './config/env'
 import { bumpRevision, cols, getDb } from './db/mongo'
@@ -64,19 +63,6 @@ registerIntegrationRoutes(router)
 registerExportRoutes(router)
 registerBookingRoutes(router)
 registerPrivacyRoutes(router)
-
-/** Changes with every deploy, so open tabs know when to load the new version. */
-let buildId = ''
-function currentBuild() {
-  if (!buildId) {
-    try {
-      buildId = readFileSync(path.join(process.cwd(), '.next', 'BUILD_ID'), 'utf8').trim()
-    } catch {
-      buildId = 'dev'
-    }
-  }
-  return buildId
-}
 
 // Lightweight poll used by every open screen (see startLive in app.js).
 router.get('/live', async (ctx) => {
