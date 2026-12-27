@@ -87,6 +87,8 @@ router.get('/admin/audit', async (ctx) => {
 })
 
 const MAX_BODY = 1024 * 1024
+/** Lead import carries a whole Excel / CSV file (8 MB, base64). */
+const MAX_IMPORT_BODY = 12 * 1024 * 1024
 
 export async function dispatch(req: Request, segments: string[]): Promise<Response> {
   try {
@@ -96,8 +98,11 @@ export async function dispatch(req: Request, segments: string[]): Promise<Respon
 
     let body: any = {}
     if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
+      const isImport = segments.join('/') === 'leads/import'
+      // Only signed-in users may send a large body.
+      if (isImport) await authenticate(req)
       const text = await req.text()
-      if (text.length > MAX_BODY) return json({ error: 'Request too large' }, 413)
+      if (text.length > (isImport ? MAX_IMPORT_BODY : MAX_BODY)) return json({ error: 'Request too large' }, 413)
       if (text) {
         try {
           body = JSON.parse(text)
@@ -110,7 +115,9 @@ export async function dispatch(req: Request, segments: string[]): Promise<Respon
     const url = new URL(req.url)
     const ctx: RequestCtx = { req, method, url, query: url.searchParams, params: matched.params, body, ip: clientIp(req) }
     const res = await matched.handler(ctx)
-    if (method !== 'GET' && res.status < 400 && !SILENT_WRITES.has(segments[0])) await bumpRevision()
+    // Checking an import file (status 200) saves nothing, so nobody needs a refresh.
+    const onlyChecked = segments.join('/') === 'leads/import' && res.status === 200
+    if (method !== 'GET' && res.status < 400 && !onlyChecked && !SILENT_WRITES.has(segments[0])) await bumpRevision()
     return res
   } catch (e) {
     return errorResponse(e)

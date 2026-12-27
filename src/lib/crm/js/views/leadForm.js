@@ -4,6 +4,8 @@
 import { state, api, can, loadMeta } from '../api.js'
 import { icon, esc, toast, openSheet, closeSheet, formErrorHtml, sourceLogo, BUDGETS, CONFIGURATIONS } from '../ui.js'
 import { ctx } from '../context.js'
+import { openImportLeads } from './importLeads.js'
+import { markLeadsDirty } from './leads.js'
 
 function selectHtml(name, list, selected, placeholder) {
   return (
@@ -132,8 +134,11 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
     title: isEdit ? 'Edit lead' : 'New lead',
     bodyHtml,
     footerHtml: `<button type="button" class="btn btn-ghost" data-close>Cancel</button>
-      <button type="button" class="btn btn-primary" id="lf-save">${icon('check', 16)} ${isEdit ? 'Save changes' : 'Create lead'}</button>`,
+      <button type="button" class="btn btn-primary" id="lf-save">${icon('check', 16)} ${isEdit ? 'Save changes' : 'Create lead'}</button>
+      ${isEdit ? '' : `<button type="button" class="btn btn-ghost foot-wide" id="lf-import">${icon('upload', 16)} Import leads (Excel / CSV)</button>`}`,
     onMount(wrap) {
+      const importBtn = wrap.querySelector('#lf-import')
+      if (importBtn) importBtn.addEventListener('click', () => openImportLeads({ onSaved }))
       const errBox = wrap.querySelector('#lf-err')
       const saveBtn = wrap.querySelector('#lf-save')
       const tiles = wrap.querySelector('#lf-sources')
@@ -254,5 +259,10 @@ async function checkDuplicate(wrap, value, currentLead) {
 
 ctx.openLeadForm = openLeadForm
 ctx.openNewLead = () => {
-  openLeadForm({ onSaved: () => ctx.rerender() })
+  openLeadForm({
+    onSaved: () => {
+      markLeadsDirty()
+      ctx.rerender()
+    }
+  })
 }

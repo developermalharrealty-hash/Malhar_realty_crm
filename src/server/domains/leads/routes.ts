@@ -21,6 +21,7 @@ import {
   actionRequired, addActivity, assertCanClose, autoAssignedToday, completeDueFollowups, createLead,
   distributionPool, getAccessibleLead, isClosed, leadScope, pickOption, presentLead, touchLead,
 } from './service'
+import { registerLeadImport } from './import'
 
 const EMPTY_COUNTS = () => {
   const c: Record<string, number> = { all: 0, visits: 0, untouched: 0 }
@@ -175,6 +176,8 @@ export function registerLeadRoutes(r: Router) {
     const excluded = await c.users.find({ role: 'presales', active: true, receives_leads: false }, { projection: { _id: 0, id: 1, name: 1 } }).toArray()
     return json({ date: istDate(), members, excluded })
   })
+
+  registerLeadImport(r)
 
   // ----- Create --------------------------------------------------------------
   r.post('/leads', async (ctx) => {

@@ -89,11 +89,16 @@ export type Cols = Awaited<ReturnType<typeof cols>>
 
 /** Atomically allocate the next integer id for a sequence. */
 export async function nextId(name: string): Promise<number> {
+  return nextIds(name, 1)
+}
+
+/** Allocate `count` ids in a row and return the first. */
+export async function nextIds(name: string, count: number): Promise<number> {
   const db = await getDb()
   const res = await db
     .collection<{ _id: string; seq: number }>('counters')
-    .findOneAndUpdate({ _id: name }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' })
-  return res!.seq
+    .findOneAndUpdate({ _id: name }, { $inc: { seq: count } }, { upsert: true, returnDocument: 'after' })
+  return res!.seq - count + 1
 }
 
 /**

@@ -7,7 +7,7 @@
 import 'server-only'
 import { badRequest, conflict, forbidden, isValidEmail, normaliseMobile, notFound, str } from '../../core/http'
 import { istDate, istRangeToUtc, nowSql } from '../../core/time'
-import { bumpRevision, cols, nextId } from '../../db/mongo'
+import { bumpRevision, cols, nextId, nextIds } from '../../db/mongo'
 import {
   BUDGETS, CHANNEL_LABELS, CLOSED_STATUSES, CONFIGURATIONS, LEAD_STATUSES,
   type ActivityDoc, type LeadChannel, type LeadDoc, type LeadMetaInfo, type LeadStatus, type UserDoc,
@@ -399,6 +399,99 @@ async function saveLead(input: CreateLeadInput, actor: Actor, opts: CreateLeadOp
     throw e
   }
   return { lead, created: true }
+}
+
+export interface ImportedLead {
+  /** Row number in the user's file. */
+  row: number
+  name: string
+  mobile: string
+  email: string
+  status: LeadStatus
+  source_id: number | null
+  project_id: number | null
+  presales_owner_id: number | null
+  sales_owner_id: number | null
+  budget: string
+  configuration: string
+  property_interest: string
+  requirements: string
+  remarks: string
+  /** The lead's own date from the file (UTC), if it had one. */
+  created_at: string | null
+}
+
+/**
+ * Save checked leads from a file in one go. Leads without an owner are divided
+ * by the same rule as pickDistributedOwner; numbers added meanwhile are skipped.
+ */
+export async function saveImportedLeads(rows: ImportedLead[], actor: UserDoc, fileName: string) {
+  return oneAtATime(async () => {
+    const c = await cols()
+    const taken = new Set((await c.leads.find({ mobile_norm: { $in: rows.map((r) => r.mobile) } }, { projection: { mobile_norm: 1 } }).toArray()).map((l) => l.mobile_norm))
+    const fresh = rows.filter((r) => !taken.has(r.mobile))
+    const skipped = rows.filter((r) => taken.has(r.mobile))
+    if (!fresh.length) return { created: [] as LeadDoc[], skipped }
+
+    const pool = (await distributionPool()).map((u) => u.id)
+    const today = await autoAssignedToday(pool)
+    const lastRows = await c.leads
+      .aggregate<{ _id: number; id: number }>([
+        { $match: { presales_owner_id: { $in: pool }, assigned_via: 'auto' } },
+        { $group: { _id: '$presales_owner_id', id: { $max: '$id' } } },
+      ])
+      .toArray()
+    const last = new Map(lastRows.map((r) => [r._id, r.id]))
+    const n = (m: Map<number, number>, id: number) => m.get(id) || 0
+
+    const firstId = await nextIds('lead', fresh.length)
+    const firstActivity = await nextIds('activity', fresh.length)
+    const now = nowSql()
+    const created = fresh.map((r, i): LeadDoc => {
+      const id = firstId + i
+      let owner = r.presales_owner_id
+      let via: LeadDoc['assigned_via'] = owner ? (owner === actor.id ? 'self' : 'manual') : null
+      if (!owner && pool.length) {
+        owner = pool.reduce((a, b) => (n(today, b) - n(today, a) || n(last, b) - n(last, a)) < 0 ? b : a)
+        via = 'auto'
+        today.set(owner, n(today, owner) + 1)
+        last.set(owner, id)
+      }
+      const { row: _row, ...fields } = r
+      return {
+        ...fields,
+        id,
+        lead_code: String(id),
+        mobile_norm: r.mobile,
+        avatar_color: pickAvatarColor(id),
+        sub_source_id: null,
+        presales_owner_id: owner,
+        channel: 'manual',
+        meta: null,
+        form_info: null,
+        visit_count: 0,
+        last_action_at: null,
+        assigned_via: via,
+        assigned_at: owner ? now : null,
+        created_by: actor.id,
+        created_at: r.created_at || now,
+        updated_at: now,
+      }
+    })
+    await c.leads.insertMany(created.map((l) => ({ ...l })))
+    await c.activities.insertMany(created.map((l, i): ActivityDoc => ({
+      id: firstActivity + i,
+      lead_id: l.id,
+      user_id: actor.id,
+      user_name: actor.name,
+      type: 'General',
+      title: 'Lead imported',
+      detail: [`File: ${fileName} (row ${fresh[i].row})`, l.remarks].filter(Boolean).join('\n'),
+      meta: null,
+      created_at: now,
+    })))
+    return { created, skipped }
+  })
 }
 
 /** Activity entry + notifications for a lead that was just saved. */

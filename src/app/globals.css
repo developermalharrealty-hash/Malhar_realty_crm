@@ -1063,6 +1063,31 @@ svg { display: block; }
   flex: none;
 }
 .sheet-foot .btn { flex: 1; }
+.sheet-foot:has(.foot-wide) { flex-wrap: wrap; }
+.sheet-foot .foot-wide { flex: 1 0 100%; color: var(--brand-deep); border-color: var(--brand); background: var(--brand-tint); }
+
+/* Import leads */
+.imp-drop { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; padding: 26px 14px; border: 2px dashed var(--brand); border-radius: 14px; background: var(--brand-tint); color: var(--brand-deep); cursor: pointer; font: 800 14px/1.35 var(--font); text-align: center; }
+.imp-drop small { font-weight: 600; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.imp-drop.over { background: var(--brand-soft); }
+.imp-tips { margin: 14px 0; padding-left: 18px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+.imp-file { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; font-weight: 700; }
+.imp-file span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.imp-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.imp-stat { padding: 10px 6px; border-radius: 12px; border: 1px solid var(--line); background: #fff; text-align: center; font-size: 11px; font-weight: 600; color: var(--muted); }
+.imp-stat b { display: block; font-size: 20px; color: var(--ink); }
+.imp-stat.ok { background: var(--green-soft); border-color: transparent; color: var(--green); }
+.imp-stat.ok b { color: var(--green); }
+.imp-box { border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px; background: #fff; }
+.imp-box > summary { padding: 11px 12px; font-size: 13px; font-weight: 700; cursor: pointer; }
+.imp-list { max-height: 260px; overflow-y: auto; border-top: 1px solid var(--line); }
+.imp-list.all { max-height: none; border-top: 0; }
+.imp-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 12.5px; border-bottom: 1px solid var(--line); }
+.imp-row:last-child { border-bottom: 0; }
+.imp-row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.imp-row small { display: block; color: var(--muted); }
+.imp-row .select { flex: 0 0 46%; width: 46%; }
+.imp-note { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
 
 /* --------------------------------------------------------------------------
    Forms
