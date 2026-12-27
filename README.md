@@ -28,7 +28,7 @@ src/
       notifications/           → in-app + Chrome Web Push (VAPID, auto-generated)
       integrations/meta/       → connect, status, webhook ingestion, sync
       export/                  → Excel (multi-sheet) / CSV by day, month, year, range
-    jobs.ts                    → follow-up reminders (1 min) + Meta safety sync (10 min)
+    jobs.ts                    → follow-up reminders (1 min) + Meta lead sync (1 min)
     router.ts                  → composition root
   instrumentation.ts           → boots DB + jobs when the server starts
   lib/crm/                     → front-end app (views, API client, push client)

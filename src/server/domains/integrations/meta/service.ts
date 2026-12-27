@@ -13,7 +13,7 @@ import 'server-only'
 import crypto from 'node:crypto'
 import { env } from '../../../config/env'
 import { decryptSecret, encryptSecret, maskSecret, randomToken, timingSafeEqualStr } from '../../../core/crypto'
-import { nowSql, toSql } from '../../../core/time'
+import { nowSql, parseSql, toSql } from '../../../core/time'
 import { bumpRevision, cols } from '../../../db/mongo'
 import type { LeadMetaInfo } from '../../../db/types'
 import { createLead, recordReEnquiry } from '../../leads/service'
@@ -64,6 +64,8 @@ export interface MetaSettings {
   last_webhook_at: string | null
   last_lead_at: string | null
   last_sync_at: string | null
+  /** Leads submitted before this UTC time are never imported (null = no limit). */
+  leads_from?: string | null
   updated_at: string
 }
 
@@ -549,7 +551,7 @@ export async function ingestLeadgen(leadgenId: string, kind: 'webhook' | 'sync',
     return { status: 'created' as const, lead_id: result.lead.id }
   } catch (e: any) {
     const msg = e?.message || 'Failed to import lead'
-    // The sync retries a failing lead every 10 minutes: log the same problem only once.
+    // The sync retries a failing lead every minute: log the same problem only once.
     const known = kind === 'sync' && (await c.metaEvents.findOne({ leadgen_id: leadgenId, status: 'error', error: msg }))
     if (!known) await logEvent({ kind, leadgen_id: leadgenId, form_id: hint.form_id || null, page_id: hint.page_id || null, status: 'error', lead_id: null, error: msg })
     if (kind === 'webhook') {
@@ -564,8 +566,19 @@ export async function syncRecentLeads(hours = 48) {
   const s = await getMetaSettings()
   const token = decryptSecret(s.access_token_enc)
   if (!token || !s.page_id || !s.enabled) throw new Error('Meta is not connected.')
-  const since = Math.floor((Date.now() - hours * 3600 * 1000) / 1000)
-  const forms = await graph<{ data: { id: string; name: string; status: string }[] }>(`${s.page_id}/leadgen_forms`, token, { fields: 'id,name,status', limit: '100' })
+  const since = Math.floor(Math.max(Date.now() - hours * 3600 * 1000, parseSql(s.leads_from)?.getTime() || 0) / 1000)
+  const filtering = JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: since }])
+  type LeadPage = { data: GraphLead[]; paging?: { cursors?: { after?: string }; next?: string } }
+  type Form = { id: string; name: string; status: string; leads?: LeadPage }
+  // One request returns every form with its new leads, so this can run every minute
+  // without reaching Meta's limits. If Meta refuses it, each form is read on its own.
+  let nested = true
+  const forms = await graph<{ data: Form[] }>(`${s.page_id}/leadgen_forms`, token, {
+    fields: `id,name,status,leads.limit(100).filtering(${filtering}){${LEAD_FIELDS}}`, limit: '100',
+  }).catch(() => {
+    nested = false
+    return graph<{ data: Form[] }>(`${s.page_id}/leadgen_forms`, token, { fields: 'id,name,status', limit: '100' })
+  })
   const formList = forms.data || []
   await saveMetaSettings({ forms: formList.map((f) => ({ id: f.id, name: f.name, status: f.status })) })
   const totals = { forms: formList.length, fetched: 0, created: 0, duplicate: 0, test: 0, errors: 0 }
@@ -575,12 +588,12 @@ export async function syncRecentLeads(hours = 48) {
       const params: Record<string, string> = {
         fields: LEAD_FIELDS,
         limit: '100',
-        filtering: JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: since }]),
+        filtering,
       }
       if (after) params.after = after
-      let res: { data: GraphLead[]; paging?: { cursors?: { after?: string }; next?: string } }
+      let res: LeadPage
       try {
-        res = await graph(`${form.id}/leads`, token, params)
+        res = nested && page === 0 ? form.leads || { data: [] } : await graph<LeadPage>(`${form.id}/leads`, token, params)
       } catch (e: any) {
         totals.errors++
         await logEvent({ kind: 'sync', leadgen_id: null, form_id: form.id, page_id: s.page_id, status: 'error', lead_id: null, error: e?.message || 'Form read failed' })

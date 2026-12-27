@@ -113,7 +113,7 @@ MongoDB as `mongo:27017` on the private `malhar_db` network.
    A System User / Page token can be pasted instead.
 4. Use Meta's **Lead Ads Testing Tool** to send a test lead. It shows under **Recent Meta
    activity** as "Meta test lead received" and is not added as a customer. A background sync
-   every 10 minutes recovers anything a webhook missed.
+   every minute recovers anything a webhook missed.
 
 ## 6. Backups
 

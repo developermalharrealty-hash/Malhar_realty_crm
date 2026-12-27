@@ -1,7 +1,7 @@
 // ===========================================================================
 // Background jobs (run inside the long-lived `next start` process on the VPS):
 //  - every minute: Chrome reminders for follow-ups that are due
-//  - every 10 minutes: Meta lead sync (safety net for missed webhooks)
+//  - every minute: Meta lead sync (new Facebook / Instagram leads)
 // A MongoDB lease ensures only one process runs each job when several
 // instances are started (e.g. PM2 cluster mode).
 // ===========================================================================
@@ -57,15 +57,21 @@ export async function runFollowupReminders() {
   }
 }
 
+let syncing = false
+
 export async function runMetaSync() {
+  if (syncing) return // the previous minute is still working
   const s = await getMetaSettings()
   if (!s.enabled || !s.access_token_enc) return
-  if (!(await acquireLease('meta-sync', 9 * 60_000))) return
+  if (!(await acquireLease('meta-sync', 55_000))) return
+  syncing = true
   try {
     const result = await catchUpSync()
-    if (result.created) console.log(`[jobs] meta sync imported ${result.created} missed lead(s)`)
+    if (result.created) console.log(`[jobs] meta sync imported ${result.created} lead(s)`)
   } catch (e: any) {
     console.warn('[jobs] meta sync failed:', e?.message)
+  } finally {
+    syncing = false
   }
 }
 
@@ -83,7 +89,7 @@ export function startJobs() {
   const safe = (fn: () => Promise<void>, label: string) => () => fn().catch((e) => console.error(`[jobs] ${label} failed`, e))
   setTimeout(safe(runFollowupReminders, 'reminders'), 10_000)
   setInterval(safe(runFollowupReminders, 'reminders'), 60_000)
-  setTimeout(safe(runMetaSync, 'meta-sync'), 60_000)
-  setInterval(safe(runMetaSync, 'meta-sync'), 10 * 60_000)
+  setTimeout(safe(runMetaSync, 'meta-sync'), 15_000)
+  setInterval(safe(runMetaSync, 'meta-sync'), 60_000)
   console.log('[jobs] background jobs started')
 }

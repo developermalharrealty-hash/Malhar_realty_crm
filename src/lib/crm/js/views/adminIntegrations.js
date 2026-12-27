@@ -84,7 +84,6 @@ function draw(view, body) {
       ${S.configured ? `<div class="int-actions">
         <button type="button" class="btn btn-ghost btn-sm" data-act="test">${icon('refresh', 14)} Test connection</button>
         <button type="button" class="btn btn-ghost btn-sm" data-act="sync">${icon('download', 14)} Fetch leads now</button>
-        <button type="button" class="btn btn-ghost btn-sm" data-act="sync-all">${icon('clock', 14)} Import last 90 days</button>
         ${!st.webhook_subscribed || st.app_webhook === false ? `<button type="button" class="btn btn-ghost btn-sm" data-act="subscribe">${icon('bell', 14)} Subscribe webhook</button>` : ''}
         <button type="button" class="btn btn-ghost btn-sm" data-act="disconnect" style="color:#c11f3e">${icon('x', 14)} Disconnect</button>
       </div>` : ''}
@@ -286,15 +285,6 @@ function bind(view, body) {
             toast('Meta disconnected', 'ok')
             draw(view, body)
           }
-        })
-        return
-      }
-      if (act === 'sync-all') {
-        confirmSheet({
-          title: 'Import last 90 days?',
-          message: 'Every Facebook/Instagram lead from the last 90 days that is not in the CRM yet will be added as a new lead and divided equally between the presales team. They will get a notification for each lead.',
-          confirmLabel: 'Import',
-          onConfirm: () => run(b, 'sync', 24 * 90)
         })
         return
       }
