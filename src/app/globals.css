@@ -392,18 +392,21 @@ svg { display: block; }
 /* --------------------------------------------------------------------------
    Lead cards
    -------------------------------------------------------------------------- */
+/* minmax(0, …): a long one-line remark must shorten, not widen its column */
 .lead-list {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 0 12px;
 }
 @media (min-width: 900px) {
-  .lead-list { grid-template-columns: 1fr 1fr; align-items: start; }
+  .lead-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .lead-card {
   position: relative;
+  display: flex;
+  flex-direction: column;
   background: var(--card);
   border-radius: var(--radius-lg);
   border: 1px solid rgba(226, 230, 242, 0.9);
@@ -494,6 +497,7 @@ svg { display: block; }
 .lc-value.is-empty { color: var(--muted-2); font-weight: 500; }
 
 .lc-preview {
+  align-self: flex-start;
   margin-top: 9px;
   display: inline-flex;
   align-items: center;
@@ -506,14 +510,17 @@ svg { display: block; }
   border-radius: 7px;
   padding: 4px 8px;
 }
+.lc-preview svg { flex: none; }
 .lc-preview span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
+/* Cards in a row are equally tall: the footer sits at the bottom, 12px clear */
+.lead-card > :nth-last-child(2) { margin-bottom: 12px; }
 .lc-bottom {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-top: 12px;
+  margin-top: auto;
   padding-top: 10px;
   border-top: 1px dashed var(--line);
 }
@@ -730,12 +737,12 @@ svg { display: block; }
 @media (min-width: 900px) {
   .fab { right: 28px; bottom: 28px; }
   .lead-list { padding-left: 24px; padding-right: 24px; gap: 14px; }
-  .search-row { padding-left: 24px; padding-right: 24px; }
+  .search-row, .chips-scroll, .sources-row { padding-left: 24px; padding-right: 24px; }
   .active-filters { padding-left: 24px; padding-right: 24px; }
   .page { padding: 18px 24px 32px; gap: 14px; }
 }
-@media (min-width: 1320px) {
-  .lead-list { grid-template-columns: repeat(3, 1fr); }
+@media (min-width: 1200px) {
+  .lead-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 /* --------------------------------------------------------------------------
@@ -1126,6 +1133,20 @@ svg { display: block; }
   padding-right: 34px;
 }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.field-row.phone-row { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+@media (max-width: 479.98px) { .field-row.phone-row { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+
+/* Mobile number with its country code */
+.phone-input { display: flex; min-height: 44px; border-radius: 11px; border: 1.5px solid var(--line-2); background: #fbfcff; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.phone-input:focus-within { border-color: #7cc4b7; box-shadow: 0 0 0 3px rgba(60, 86, 232, 0.13); background: #fff; }
+.phone-input.invalid { border-color: #e4728a; background: #fff7f8; }
+.phone-cc { position: relative; flex: none; display: flex; border-right: 1.5px solid var(--line-2); border-radius: 9px 0 0 9px; background: var(--brand-tint); }
+.phone-cc:hover, .phone-cc:focus-within { background: var(--brand-soft); }
+.phone-cc-label { display: flex; align-items: center; gap: 5px; padding: 0 9px 0 11px; font-size: 14px; font-weight: 700; color: var(--brand-deep); white-space: nowrap; }
+.phone-flag { font-size: 17px; line-height: 1; }
+/* The real list lies invisibly over the label, so a tap anywhere on it opens it */
+.phone-cc select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.phone-input input { flex: 1; min-width: 0; padding: 10px 12px; border: 0; outline: 0; border-radius: 0 9px 9px 0; background: transparent; font-size: 14px; font-weight: 500; color: var(--ink); }
 .form-error {
   display: flex; align-items: flex-start; gap: 8px;
   padding: 10px 12px;

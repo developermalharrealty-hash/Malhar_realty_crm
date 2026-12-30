@@ -8,7 +8,7 @@ import { state, api, can, isAdmin, loadMeta } from '../api.js'
 import {
   icon, esc, toast, initials, openSheet, closeSheet, confirmSheet, statusChip, sourceLogo,
   fmtDate, fmtMobile, fmtWhen, fmtDateShort, dayMonth, toLocalInput, avatarColor, formErrorHtml,
-  STATUS_META, STATUS_ORDER, CLOSED_STATUSES, NOTE_REQUIRED, CALL_OUTCOMES, CONNECTED_CALL_STATUSES, VISIT_CATEGORIES, dueBucket, emptyState, whatsappUrl
+  STATUS_META, STATUS_ORDER, CLOSED_STATUSES, NOTE_REQUIRED, CALL_OUTCOMES, CONNECTED_CALL_STATUSES, VISIT_CATEGORIES, dueBucket, emptyState, telUrl, whatsappUrl
 } from '../ui.js'
 import { ctx } from '../context.js'
 
@@ -371,7 +371,7 @@ async function handleDetailAction(view, id, action, btn) {
     if (!lead.mobile) { toast('Mobile number not available.', 'err'); return }
     ctx.suppressUnload = true
     setTimeout(() => { ctx.suppressUnload = false }, 3000)
-    window.location.href = 'tel:' + lead.mobile
+    window.location.href = telUrl(lead.mobile)
     setTimeout(() => openCallSheet(view, id, lead), 400)
   } else if (action === 'log-call') {
     openCallSheet(view, id, lead)
@@ -488,7 +488,7 @@ function openCallSheet(view, id, lead) {
     title: 'How did the call go?',
     bodyHtml: `<div id="call-err"></div>
       <div class="call-target">${sourceLogo(lead.source_icon || 'other', 22)}<b>${esc(lead.name)}</b><span>${esc(showMobile ? fmtMobile(lead.mobile) : lead.mobile_masked)}</span>
-        <a class="btn btn-green btn-sm" href="tel:${esc(lead.mobile || '')}" id="call-dial">${icon('phone', 14)} Dial</a></div>
+        <a class="btn btn-green btn-sm" href="${esc(telUrl(lead.mobile))}" id="call-dial">${icon('phone', 14)} Dial</a></div>
       <div class="field"><label>Call outcome *</label>
         <div class="outcome-grid" id="call-outcomes">${CALL_OUTCOMES.map((o) => `<button type="button" class="outcome-opt tone-${o.tone}" data-outcome="${esc(o.key)}">${icon(o.icon, 16)}<span>${esc(o.key)}</span></button>`).join('')}</div>
       </div>

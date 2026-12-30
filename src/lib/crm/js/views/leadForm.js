@@ -3,6 +3,7 @@
 // ===========================================================================
 import { state, api, can, loadMeta } from '../api.js'
 import { icon, esc, toast, openSheet, closeSheet, formErrorHtml, sourceLogo, BUDGETS, CONFIGURATIONS } from '../ui.js'
+import { POPULAR_COUNTRIES, OTHER_COUNTRIES, INDIA, countryByIso, splitMobile, joinMobile } from '../phone.js'
 import { ctx } from '../context.js'
 import { openImportLeads } from './importLeads.js'
 import { markLeadsDirty } from './leads.js'
@@ -24,6 +25,23 @@ function selectHtml(name, list, selected, placeholder) {
 function choiceHtml(name, options, selected, placeholder) {
   return selectHtml(name, options.map((x) => ({ id: x, name: x })), selected, placeholder)
 }
+
+/** Country code button (a native list, so phones show their own picker) + number. */
+function phoneHtml(country, number) {
+  const opts = (list) => list.map((c) => `<option value="${c.iso}" ${c === country ? 'selected' : ''}>${c.flag} ${esc(c.name)} (+${c.dial})</option>`).join('')
+  return `<div class="phone-input" id="lf-phone">
+    <span class="phone-cc">
+      <span class="phone-cc-label" aria-hidden="true">${ccLabel(country)}</span>
+      <select id="lf-country" aria-label="Country code">
+        <optgroup label="Popular">${opts(POPULAR_COUNTRIES)}</optgroup>
+        <optgroup label="All countries">${opts(OTHER_COUNTRIES)}</optgroup>
+      </select>
+    </span>
+    <input id="lf-mobile" name="mobile" type="tel" inputmode="tel" autocomplete="off" placeholder="${phoneHint(country)}" value="${esc(number)}" />
+  </div>`
+}
+const ccLabel = (c) => `<span class="phone-flag">${c.flag}</span>+${c.dial}${icon('chevronDown', 13, 2.6)}`
+const phoneHint = (c) => (c === INDIA ? '10-digit number' : 'Mobile number')
 
 /** Tile order in "Where did this lead come from?"; anything else follows by name. */
 const SOURCE_ORDER = ['meta', 'instagram', 'website', 'phone', 'whatsapp', 'youtube', 'referral']
@@ -53,16 +71,17 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
   }
   let pickedSource = lead ? lead.source_id : null
 
+  const saved = splitMobile(isEdit ? lead.mobile : '')
+
   const bodyHtml = `<div id="lf-err"></div>
     <div class="field">
       <label for="lf-name">Customer name *</label>
       <input class="input" id="lf-name" name="name" type="text" placeholder="e.g. Shilpa Kaj" value="${esc(lead ? lead.name : '')}" />
     </div>
-    <div class="field-row">
+    <div class="field-row phone-row">
       <div class="field">
         <label for="lf-mobile">Mobile *</label>
-        <input class="input" id="lf-mobile" name="mobile" type="tel" inputmode="numeric" placeholder="10-digit number"
-          value="${esc(isEdit && lead.mobile ? lead.mobile : '')}" />
+        ${phoneHtml(saved.country || INDIA, saved.number)}
         <div id="lf-dup"></div>
       </div>
       <div class="field">
@@ -150,18 +169,43 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
         tiles.classList.remove('invalid')
       })
 
-      // Auto-fill mobile if the user pastes +91 ...
+      const phoneBox = wrap.querySelector('#lf-phone')
       const mobileInput = wrap.querySelector('#lf-mobile')
-      mobileInput.addEventListener('blur', () => {
-        const digits = mobileInput.value.replace(/\D/g, '')
-        if (digits.length > 10) mobileInput.value = digits.slice(-10)
-        checkDuplicate(wrap, mobileInput.value, isEdit ? lead : null)
+      const countrySel = wrap.querySelector('#lf-country')
+      const showCountry = () => {
+        const c = countryByIso(countrySel.value)
+        wrap.querySelector('.phone-cc-label').innerHTML = ccLabel(c)
+        mobileInput.placeholder = phoneHint(c)
+        phoneBox.classList.remove('invalid')
+      }
+      // A number typed or pasted with its own code (+971 50…, 0091 98…) sets the country.
+      const readMobile = () => {
+        const raw = mobileInput.value.trim()
+        const withCode = /^(\+|00)/.test(raw)
+        if (withCode || (countrySel.value === 'IN' && /^0?91\d{10}$/.test(raw.replace(/\D/g, '')))) {
+          const { country, number } = splitMobile(withCode ? raw : '+' + raw.replace(/\D/g, '').replace(/^0/, ''))
+          if (country) {
+            if (country.dial !== countryByIso(countrySel.value).dial) countrySel.value = country.iso
+            mobileInput.value = number
+            showCountry()
+          }
+        }
+        return joinMobile(countryByIso(countrySel.value), mobileInput.value)
+      }
+      const checkMobile = () => checkDuplicate(wrap, readMobile(), isEdit ? lead : null)
+      mobileInput.addEventListener('input', () => phoneBox.classList.remove('invalid'))
+      mobileInput.addEventListener('paste', () => setTimeout(readMobile))
+      mobileInput.addEventListener('blur', checkMobile)
+      countrySel.addEventListener('change', () => {
+        showCountry()
+        checkMobile()
+        mobileInput.focus()
       })
 
       saveBtn.addEventListener('click', async () => {
         errBox.innerHTML = ''
         const name = wrap.querySelector('#lf-name').value.trim()
-        const mobileRaw = wrap.querySelector('#lf-mobile').value.trim()
+        const mobile = readMobile()
         const email = wrap.querySelector('#lf-email').value.trim()
 
         if (name.length < 2) {
@@ -169,10 +213,10 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
           wrap.querySelector('#lf-name').classList.add('invalid')
           return
         }
-        const digits = mobileRaw.replace(/\D/g, '').slice(-10)
-        if (!/^[6-9]\d{9}$/.test(digits)) {
-          errBox.innerHTML = formErrorHtml('Enter a valid 10-digit Indian mobile number.')
-          wrap.querySelector('#lf-mobile').classList.add('invalid')
+        if (!mobile) {
+          const c = countryByIso(countrySel.value)
+          errBox.innerHTML = formErrorHtml(c === INDIA ? 'Enter a valid 10-digit Indian mobile number.' : `Enter a valid mobile number for ${c.name} (+${c.dial}).`)
+          phoneBox.classList.add('invalid')
           return
         }
         if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -189,7 +233,7 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
         }
         const body = {
           name,
-          mobile: digits,
+          mobile,
           email: email || null,
           source_id: pickedSource,
           project_id: Number(wrap.querySelector('#lf-project_id').value) || null,
@@ -238,15 +282,16 @@ export async function openLeadForm({ lead = null, onSaved } = {}) {
   })
 }
 
-async function checkDuplicate(wrap, value, currentLead) {
+let dupCheck = 0
+async function checkDuplicate(wrap, mobile, currentLead) {
   const box = wrap.querySelector('#lf-dup')
   if (!box) return
-  const digits = String(value || '').replace(/\D/g, '').slice(-10)
+  const check = ++dupCheck
   box.innerHTML = ''
-  if (digits.length < 10) return
-  if (currentLead && String(currentLead.mobile || '').replace(/\D/g, '').slice(-10) === digits) return
+  if (!mobile) return
   try {
-    const res = await api('/leads/check-duplicate?mobile=' + encodeURIComponent(digits))
+    const res = await api('/leads/check-duplicate?mobile=' + encodeURIComponent(mobile))
+    if (check !== dupCheck) return // the number changed meanwhile
     const d = res.duplicate
     if (d && (!currentLead || d.id !== currentLead.id)) {
       box.innerHTML = `<div class="dup-warn">${icon('alert', 14)}<span>Already in CRM: <b>#${esc(d.lead_code)} · ${esc(d.name)}</b>${d.owner ? ' (owner: ' + esc(d.owner) + ')' : ''}</span>

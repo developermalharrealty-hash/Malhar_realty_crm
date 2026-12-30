@@ -276,20 +276,7 @@ export function dueBucket(sql) {
   return 'upcoming'
 }
 
-/** Contact number for display: Indian numbers as +91 98765 43210, others as entered. */
-export function fmtMobile(v) {
-  const raw = String(v || '').trim()
-  let d = raw.replace(/\D/g, '')
-  if (d.length === 12 && d.startsWith('91')) d = d.slice(2)
-  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1)
-  return d.length === 10 ? `+91 ${d.slice(0, 5)} ${d.slice(5)}` : raw
-}
-
-/** Link that opens a WhatsApp chat with this number (10-digit numbers are Indian). */
-export function whatsappUrl(mobile) {
-  const d = String(mobile || '').replace(/\D/g, '').replace(/^0+/, '')
-  return d.length < 8 ? '' : 'https://wa.me/' + (d.length === 10 ? '91' + d : d)
-}
+export { fmtMobile, telUrl, whatsappUrl } from './phone.js'
 
 export function initials(name) {
   const parts = String(name || '').replace(/[_\-]+/g, ' ').trim().split(/\s+/).filter(Boolean)
