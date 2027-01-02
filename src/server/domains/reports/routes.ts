@@ -6,7 +6,7 @@
 import 'server-only'
 import { authenticate, requireRole } from '../../core/auth'
 import { Router, intId, json } from '../../core/http'
-import { isIsoDate, istDate, istRangeToUtc, nowSql, periodRange } from '../../core/time'
+import { isIsoDate, istDate, istRangeToUtc, nowSql, parseSql, periodRange } from '../../core/time'
 import { cols } from '../../db/mongo'
 import { CALL_OUTCOMES, LEAD_STATUSES, VISIT_CATEGORIES, type LeadDoc, type UserDoc } from '../../db/types'
 import { loadLookups, userName, type Lookups } from '../catalog/lookups'
@@ -138,7 +138,7 @@ export function registerReportRoutes(r: Router) {
       c.visits.countDocuments({ ...byLead, ...(isAdmin ? {} : { created_by: user.id }), visited_at: { $gte: todayRange.start, $lt: todayRange.end } }),
       c.followups.countDocuments({ ...byLead, status: 'pending', due_at: { $gte: todayRange.start, $lt: todayRange.end } }),
       c.followups.countDocuments({ ...byLead, status: 'pending', due_at: { $lt: now } }),
-      c.leads.find({ ...scope, status: 'Hot' }, { projection: { _id: 0 } }).sort({ updated_at: -1 }).limit(8).toArray(),
+      c.leads.find({ ...match, status: 'Hot' }, { projection: { _id: 0 } }).sort({ updated_at: -1 }).limit(8).toArray(),
       c.visits.countDocuments({ ...byLead, ...(range ? { visited_at: { $gte: range.start, $lt: range.end } } : {}) }),
     ])
 
@@ -166,6 +166,9 @@ export function registerReportRoutes(r: Router) {
       scope: isAdmin ? 'team' : 'mine',
       period,
       period_label: PERIOD_LABELS[period] || 'Custom range',
+      // The same period as dates, so a box opens exactly the leads it counted.
+      date_from: range ? istDate(parseSql(range.start)!) : null,
+      date_to: range ? istDate(new Date(parseSql(range.end)!.getTime() - 1000)) : null,
       total,
       status_counts,
       visited_leads: facet.visited[0]?.n || 0,

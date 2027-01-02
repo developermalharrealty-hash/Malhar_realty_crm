@@ -175,7 +175,7 @@ function renderBody(view) {
         ${sourceLogo(l.source_icon || 'other', 22)}
         <span class="hr-go">${icon('chevronRight', 15)}</span>
       </a>`).join('')}</div>`
-    : `<p class="muted-p">No hot leads right now. Mark interested customers as Hot (or log a Hot visit) to see them here.</p>`
+    : `<p class="muted-p">${s.period === 'all' ? 'No hot leads right now.' : 'No hot leads in this period.'} Mark interested customers as Hot (or log a Hot visit) to see them here.</p>`
 
   const barList = (rows, withLogo, color) => {
     if (!rows.length) return `<p class="muted-p">No data yet.</p>`
@@ -260,7 +260,7 @@ function renderBody(view) {
     </div>
     </div>
   `
-  slot.querySelectorAll('[data-box]').forEach((b) => b.addEventListener('click', () => openLeadsWith(b.dataset.box)))
+  slot.querySelectorAll('[data-box]').forEach((b) => b.addEventListener('click', () => openLeadsWith(b.dataset.box, S.summary)))
 }
 
 // Delegated retry handlers

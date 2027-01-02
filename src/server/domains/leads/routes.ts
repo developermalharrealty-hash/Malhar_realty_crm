@@ -79,63 +79,96 @@ async function applyStatus(lead: LeadDoc, user: UserDoc, to: LeadStatus, note: s
   return now
 }
 
+type Match = Record<string, any>
+
+function allOf(parts: Match[]): Match {
+  const used = parts.filter((x) => Object.keys(x).length)
+  return used.length > 1 ? { $and: used } : used[0] || {}
+}
+
+/**
+ * The lead list query, in the parts that are counted separately:
+ * the filters, the chosen source, and the open tab (a status or "Visit Done").
+ */
+function leadFilters(user: UserDoc, q: URLSearchParams): { filters: Match[]; source: Match; tab: Match } {
+  const statusList = (key: string) => (q.get(key) || '').split(',').map((s) => s.trim()).filter((s) => LEAD_STATUSES.includes(s as LeadStatus))
+  const filters: Match[] = [leadScope(user)]
+
+  const search = str(q.get('search'), 100)
+  if (search) {
+    const rx = { $regex: escapeRegex(search), $options: 'i' }
+    // Numbers are saved without +91, so a number copied from a card must lose it too.
+    const digits = normaliseMobile(search.replace(/^\s*\+\s*91/, ''))
+    const or: Match[] = [{ name: rx }, { lead_code: rx }, { email: rx }]
+    if (digits.length >= 3) or.push({ mobile_norm: { $regex: escapeRegex(digits) } })
+    filters.push({ $or: or })
+  }
+  const statusFilter = statusList('status_filter')
+  if (statusFilter.length) filters.push({ status: { $in: statusFilter } })
+  for (const key of ['presales_owner_id', 'sales_owner_id', 'project_id'] as const) {
+    const v = intId(q.get(key))
+    if (v) filters.push({ [key]: v })
+  }
+  const channel = q.get('channel')
+  if (channel && ['manual', 'meta', 'website', 'instagram_bio', 'facebook_bio'].includes(channel)) filters.push({ channel })
+  if (q.get('lead_code')) filters.push({ lead_code: str(q.get('lead_code'), 20) })
+  const df = q.get('date_from')
+  const dt = q.get('date_to')
+  if (isIsoDate(df) || isIsoDate(dt)) {
+    const range = istRangeToUtc(isIsoDate(df) ? df : '2000-01-01', isIsoDate(dt) ? dt : '2999-12-31')
+    filters.push({ created_at: { $gte: range.start, $lt: range.end } })
+  }
+
+  const sourceId = intId(q.get('source_id'))
+  const statuses = statusList('status')
+  const tab = allOf([
+    statuses.length ? { status: { $in: statuses } } : {},
+    q.get('visit') === '1' ? { visit_count: { $gt: 0 } } : {},
+    q.get('untouched') === '1' ? { status: 'New', last_action_at: { $in: [null] } } : {},
+  ])
+  return { filters, source: sourceId ? { source_id: sourceId } : {}, tab }
+}
+
 export function registerLeadRoutes(r: Router) {
   // ----- List ----------------------------------------------------------------
   r.get('/leads', async (ctx) => {
     const user = await authenticate(ctx.req)
-    const q = ctx.query
     const c = await cols()
-    const base = leadScope(user)
+    const { filters, source, tab } = leadFilters(user, ctx.query)
+    const filter = allOf([...filters, source, tab])
+    const q = ctx.query
 
-    const [statusRows, sourceRows, visitCount, untouchedCount] = await Promise.all([
-      c.leads.aggregate<{ _id: string; n: number }>([{ $match: base }, { $group: { _id: '$status', n: { $sum: 1 } } }]).toArray(),
-      c.leads.aggregate<{ _id: number; n: number }>([{ $match: { ...base, source_id: { $ne: null } } }, { $group: { _id: '$source_id', n: { $sum: 1 } } }]).toArray(),
-      c.leads.countDocuments({ ...base, visit_count: { $gt: 0 } }),
-      c.leads.countDocuments({ ...base, status: 'New', last_action_at: { $in: [null] } }),
+    const page = Math.max(1, Number(q.get('page') || 1) || 1)
+    const limit = Math.min(200, Math.max(1, Number(q.get('limit') || 30) || 30))
+    const [statusRows, sourceRows, total, docs, lk] = await Promise.all([
+      // Each number shows what choosing it would list: a tab is counted under the
+      // filters but not the open tab, a source under everything but the chosen source.
+      c.leads.aggregate<{ _id: string; n: number; visits: number; untouched: number }>([
+        { $match: allOf([...filters, source]) },
+        {
+          $group: {
+            _id: '$status',
+            n: { $sum: 1 },
+            visits: { $sum: { $cond: [{ $gt: ['$visit_count', 0] }, 1, 0] } },
+            untouched: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$last_action_at', null] }, null] }, 1, 0] } },
+          },
+        },
+      ]).toArray(),
+      c.leads.aggregate<{ _id: number; n: number }>([
+        { $match: allOf([...filters, tab, { source_id: { $ne: null } }]) },
+        { $group: { _id: '$source_id', n: { $sum: 1 } } },
+      ]).toArray(),
+      c.leads.countDocuments(filter),
+      c.leads.find(filter, { projection: { _id: 0 } }).sort({ created_at: -1, id: -1 }).skip((page - 1) * limit).limit(limit).toArray(),
+      loadLookups(),
     ])
     const counts = EMPTY_COUNTS()
     for (const row of statusRows) {
       counts[row._id] = row.n
       counts.all += row.n
+      counts.visits += row.visits
+      if (row._id === 'New') counts.untouched = row.untouched
     }
-    counts.visits = visitCount
-    counts.untouched = untouchedCount
-
-    const and: Record<string, any>[] = [base]
-    const search = str(q.get('search'), 100)
-    if (search) {
-      const rx = { $regex: escapeRegex(search), $options: 'i' }
-      const digits = search.replace(/\D/g, '')
-      const or: Record<string, any>[] = [{ name: rx }, { lead_code: rx }, { email: rx }]
-      if (digits.length >= 3) or.push({ mobile_norm: { $regex: escapeRegex(digits) } })
-      and.push({ $or: or })
-    }
-    const statuses = (q.get('status') || '').split(',').map((s) => s.trim()).filter((s) => LEAD_STATUSES.includes(s as LeadStatus))
-    if (statuses.length) and.push({ status: { $in: statuses } })
-    if (q.get('visit') === '1') and.push({ visit_count: { $gt: 0 } })
-    if (q.get('untouched') === '1') and.push({ status: 'New', last_action_at: { $in: [null] } })
-    for (const key of ['source_id', 'presales_owner_id', 'sales_owner_id', 'project_id'] as const) {
-      const v = intId(q.get(key))
-      if (v) and.push({ [key]: v })
-    }
-    const channel = q.get('channel')
-    if (channel && ['manual', 'meta', 'website', 'instagram_bio', 'facebook_bio'].includes(channel)) and.push({ channel })
-    if (q.get('lead_code')) and.push({ lead_code: str(q.get('lead_code'), 20) })
-    const df = q.get('date_from')
-    const dt = q.get('date_to')
-    if (isIsoDate(df) || isIsoDate(dt)) {
-      const range = istRangeToUtc(isIsoDate(df) ? df : '2000-01-01', isIsoDate(dt) ? dt : '2999-12-31')
-      and.push({ created_at: { $gte: range.start, $lt: range.end } })
-    }
-    const filter = and.length === 1 ? base : { $and: and }
-
-    const page = Math.max(1, Number(q.get('page') || 1) || 1)
-    const limit = Math.min(200, Math.max(1, Number(q.get('limit') || 30) || 30))
-    const [total, docs, lk] = await Promise.all([
-      c.leads.countDocuments(filter),
-      c.leads.find(filter, { projection: { _id: 0 } }).sort({ created_at: -1, id: -1 }).skip((page - 1) * limit).limit(limit).toArray(),
-      loadLookups(),
-    ])
     const dueIds = new Set(
       await c.followups.distinct('lead_id', { lead_id: { $in: docs.map((d) => d.id) }, status: 'pending', due_at: { $lte: nowSql() } })
     )

@@ -161,6 +161,6 @@ export function activeFilterCount(f) {
   if (f.lead_code) n++
   if (f.date_from) n++
   if (f.date_to) n++
-  if (f.status.length > 1) n++
+  if (f.status.length) n++
   return n
 }

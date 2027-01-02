@@ -32,13 +32,15 @@ export function markLeadsDirty() {
   dirty = true
 }
 
+const isStatusTab = () => !['all', 'visits'].includes(S.category)
+
 function currentQuery() {
   const f = S.filters
-  const special = ['all', 'visits'].includes(S.category)
-  const statusList = special ? f.status : [S.category]
   return {
     search: f.search,
-    status: statusList,
+    // The open tab narrows the list; the filters narrow the tab counts as well.
+    status: isStatusTab() ? S.category : null,
+    status_filter: f.status,
     visit: S.category === 'visits' ? 1 : null,
     source_id: f.source_id,
     channel: f.channel,
@@ -125,9 +127,9 @@ function activeFilterChipsHtml() {
   const meta = state.meta || { sources: [], projects: [], employees: [] }
   const chips = []
   const add = (key, label) => chips.push(`<span class="af-chip">${esc(label)}<button type="button" data-clear-filter="${key}" aria-label="Remove filter">${icon('x', 12)}</button></span>`)
-  if (f.source_id) add('source_id', 'Source: ' + (meta.sources.find((s) => s.id === f.source_id)?.name || f.source_id))
+  if (f.source_id) add('source_id', 'Source: ' + (sourceById(f.source_id)?.name || f.source_id))
   if (f.channel) add('channel', 'Via: ' + (CHANNELS.find((x) => x.key === f.channel)?.label || f.channel))
-  if (f.status.length && ['all', 'visits'].includes(S.category)) add('status', 'Status: ' + f.status.join(', '))
+  if (f.status.length) add('status', 'Status: ' + f.status.join(', '))
   if (f.presales_owner_id) add('presales_owner_id', 'Owner: ' + (meta.employees.find((e) => e.id === f.presales_owner_id)?.name || f.presales_owner_id))
   if (f.project_id) add('project_id', 'Project: ' + (meta.projects.find((p) => p.id === f.project_id)?.name || f.project_id))
   if (f.lead_code) add('lead_code', 'Lead #' + f.lead_code)
@@ -143,12 +145,35 @@ const CHANNELS = [
   { key: 'facebook_bio', label: 'Facebook bio form', icon: 'facebook' }
 ]
 
+// Older leads can have a source that is switched off now: it is not in the form
+// options, so remember every source seen on leads.
+const seenSources = new Map()
+function setSources(list) {
+  S.sources = list || []
+  for (const s of S.sources) seenSources.set(s.id, s)
+}
+const activeSources = () => (state.meta && state.meta.sources) || []
+const sourceById = (id) => activeSources().find((s) => s.id === id) || seenSources.get(id)
+
+/** `list` plus the chosen source, when it is not in there. */
+function withChosenSource(list) {
+  const chosen = S.filters.source_id
+  const s = chosen && !list.some((x) => x.id === chosen) && sourceById(chosen)
+  return s ? [...list, { ...s, count: 0 }] : list
+}
+
+/** Sources that have leads under the current filters; the chosen one stays, even at 0. */
+const pickableSources = () => withChosenSource(S.sources.length ? S.sources : activeSources().map((s) => ({ ...s, count: 0 })))
+
 function sourcesRowHtml() {
-  const top = S.sources.slice(0, 5)
+  const picked = S.filters.source_id
+  const all = picked ? pickableSources().filter((s) => s.id === picked) : S.sources
+  const top = all.slice(0, 5)
+  const filtered = S.filters.search || activeFilterCount(S.filters) > 0 || S.category !== 'all'
   return `<div class="sources-row">
     <button class="sources-line" type="button" data-action="source-filter">
       <span class="src-stack">${top.length ? top.map((s) => sourceLogo(s.icon || 'other', 20)).join('') : icon('tag', 14)}</span>
-      <span>${top.length ? `<span class="src-names">${esc(top.map((s) => s.name).join(', '))}</span>` : 'No sources yet'}</span>
+      <span>${top.length ? `<span class="src-names">${esc(top.map((s) => s.name).join(', '))}</span>` : filtered ? 'All sources' : 'No sources yet'}</span>
     </button>
     <span class="sources-count">${S.total} lead${S.total === 1 ? '' : 's'}</span>
   </div>`
@@ -302,7 +327,7 @@ async function fetchLeads(view, replace = false) {
 
     S.items = data.leads || []
     S.counts = data.counts || S.counts
-    S.sources = data.sources || []
+    setSources(data.sources)
     S.total = data.total || 0
     S.hasMore = !!data.has_more
     S.loading = false
@@ -344,7 +369,7 @@ async function refreshLeads(view) {
   if (reqId !== S.requestId || S.loadingMore) return false
   S.items = data.leads || []
   S.counts = data.counts || S.counts
-  S.sources = data.sources || []
+  setSources(data.sources)
   S.total = data.total || 0
   S.hasMore = !!data.has_more
   S.error = null
@@ -362,6 +387,7 @@ async function refreshLeads(view) {
 async function loadMore(view) {
   if (S.loadingMore || !S.hasMore) return
   S.loadingMore = true
+  const reqId = S.requestId
   const slot = view.querySelector('#lead-list-slot')
   if (slot) {
     const btn = slot.querySelector('[data-action="load-more"]')
@@ -372,6 +398,7 @@ async function loadMore(view) {
     const q = currentQuery()
     q.page = S.page
     const data = await api('/leads' + buildQuery(q))
+    if (reqId !== S.requestId) return // the filters changed meanwhile
     const seen = new Set(S.items.map((l) => l.id))
     S.items = S.items.concat((data.leads || []).filter((l) => !seen.has(l.id)))
     S.hasMore = !!data.has_more
@@ -381,6 +408,7 @@ async function loadMore(view) {
     if (slot) slot.innerHTML = listHtml()
     decorate(view)
   } catch (err) {
+    if (reqId !== S.requestId) return
     S.page -= 1
     S.loadingMore = false
     toast(err.message || 'Could not load more leads', 'err')
@@ -415,7 +443,9 @@ async function openFilterSheet(view) {
   if (!state.meta) await loadMeta().catch(() => {})
   const meta = state.meta || { sources: [], employees: [], projects: [] }
   const f = { ...S.filters, status: [...S.filters.status] }
-  const selectedStatuses = new Set(f.status)
+  // A status opened from the tabs counts as chosen here too.
+  const openedWith = f.status.length ? f.status : isStatusTab() ? [S.category] : []
+  const selectedStatuses = new Set(openedWith)
 
   const statusOptions = STATUS_ORDER
     .map(
@@ -440,7 +470,7 @@ async function openFilterSheet(view) {
     </div>
     <div class="field">
       <label for="f-source">Lead source</label>
-      <select class="select" id="f-source" name="source_id">${opt(meta.sources, f.source_id, 'All sources')}</select>
+      <select class="select" id="f-source" name="source_id">${opt(withChosenSource(meta.sources), f.source_id, 'All sources')}</select>
     </div>
     <div class="field">
       <label for="f-channel">Came via</label>
@@ -509,7 +539,6 @@ async function openFilterSheet(view) {
         }
         S.filters = {
           ...S.filters,
-          status: Array.from(selectedStatuses),
           source_id: Number(sourceSel.value) || null,
           channel: wrap.querySelector('#f-channel').value || null,
           presales_owner_id: Number(wrap.querySelector('#f-owner').value) || null,
@@ -518,9 +547,13 @@ async function openFilterSheet(view) {
           date_to: to,
           lead_code: wrap.querySelector('#f-leadcode').value.trim().replace(/^#/, '') || null
         }
-        // If a single status was chosen in the panel, sync the chip highlight
-        if (S.filters.status.length === 1) { S.category = S.filters.status[0]; S.filters.status = [] }
-        else if (S.filters.status.length > 1) S.category = 'all'
+        const picked = Array.from(selectedStatuses)
+        if (picked.length !== openedWith.length || picked.some((st) => !openedWith.includes(st))) {
+          // One status is simply its tab; several are a filter. "Visit Done" stays open with either.
+          const asTab = picked.length === 1 && S.category !== 'visits'
+          S.filters.status = asTab ? [] : picked
+          if (S.category !== 'visits') S.category = asTab ? picked[0] : 'all'
+        }
         close()
         reloadAndRender(view)
       })
@@ -538,12 +571,11 @@ function reloadAndRender(view) {
 }
 
 function openSourceSheet(view) {
-  const sources = S.sources.length ? S.sources : ((state.meta && state.meta.sources) || []).map((s) => ({ ...s, count: null }))
-  const rows = sources
+  const rows = pickableSources()
     .map(
       (s) => `<button type="button" class="opt-row ${S.filters.source_id === s.id ? 'selected' : ''}" data-src="${s.id}">
         ${sourceLogo(s.icon || 'other', 24)}${esc(s.name)}
-        <span class="po-meta">${s.count !== null && s.count !== undefined ? s.count + ' leads' : ''}</span>
+        <span class="po-meta">${s.count} lead${s.count === 1 ? '' : 's'}</span>
       </button>`
     )
     .join('')
@@ -614,9 +646,9 @@ document.addEventListener('click', (e) => {
   }
 })
 
-/** Open the lead list on one status / box (used by the dashboard boxes). */
-export function openLeadsWith(category) {
-  S.filters = defaultFilters()
+/** Open the lead list on one status / box, for the dashboard's period. */
+export function openLeadsWith(category, { date_from = null, date_to = null } = {}) {
+  S.filters = { ...defaultFilters(), date_from, date_to }
   S.category = category || 'all'
   S.items = []
   dirty = true
